@@ -1,4 +1,4 @@
-const MODEL = "@cf/meta/llama-3.2-1b-instruct";
+const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
