@@ -32,7 +32,7 @@ function readJson(text) {
 }
 
 async function readPlate(request, env) {
-  if (request.method === "GET") return json({ ok: true, model: MODEL });
+  if (request.method === "GET") return json({ ok: true, model: MODEL, connected: Boolean(env.AI) });
   if (request.method !== "POST") return json({ error: "Use POST." }, 405);
   let body;
   try {
@@ -60,8 +60,8 @@ async function readPlate(request, env) {
       max_tokens: 400,
       temperature: 0,
     });
-  } catch {
-    return json({ error: "The plate reader did not answer." }, 502);
+  } catch (err) {
+    return json({ error: "The plate reader did not answer.", detail: String(err && err.message || err || "").slice(0, 180) }, 502);
   }
 
   const parsed = readJson(result?.response || "");
