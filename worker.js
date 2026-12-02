@@ -64,7 +64,12 @@ async function readPlate(request, env) {
     return json({ error: "The plate reader did not answer.", detail: String(err && err.message || err || "").slice(0, 180) }, 502);
   }
 
-  const parsed = readJson(result?.response || "");
+  const responseText = typeof result?.response === "string"
+    ? result.response
+    : JSON.stringify(result?.response ?? result ?? "");
+  const parsed = result?.response && typeof result.response === "object"
+    ? result.response
+    : readJson(responseText);
   const byId = new Map(foods.map((food) => [food.id, food]));
   const items = [];
   const seen = new Set();
@@ -79,7 +84,7 @@ async function readPlate(request, env) {
     ? parsed.unmatched.map((item) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 8)
     : [];
   const payload = { items, unmatched };
-  if (!items.length) payload.raw = String(result?.response || "").slice(0, 600);
+  if (!items.length) payload.raw = responseText.slice(0, 800);
   return json(payload);
 }
 
