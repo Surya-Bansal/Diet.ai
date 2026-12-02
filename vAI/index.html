@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#121412">
+  <title>Diet log vAI</title>
+  <link rel="manifest" href="/vAI/manifest.json">
+  <link rel="icon" href="/vAI/icon-192.png">
+  <link rel="apple-touch-icon" href="/vAI/icon-192.png">
+  <link rel="stylesheet" href="/vAI/styles.css">
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/vAI/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/vAI/sw.js", { scope: "/vAI/" });
+  </script>
+</body>
+</html>
