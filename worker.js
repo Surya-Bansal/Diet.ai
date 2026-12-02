@@ -78,7 +78,9 @@ async function readPlate(request, env) {
   const unmatched = Array.isArray(parsed?.unmatched)
     ? parsed.unmatched.map((item) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 8)
     : [];
-  return json({ items, unmatched });
+  const payload = { items, unmatched };
+  if (!items.length) payload.raw = String(result?.response || "").slice(0, 600);
+  return json(payload);
 }
 
 export default {
