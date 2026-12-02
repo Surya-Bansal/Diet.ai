@@ -30,6 +30,9 @@ let date = todayISO();
 let notice = "";
 let draft = { meal: "Lunch", category: "", foodId: "", amount: "", unit: "", foodQuery: "" };
 let plate = [];
+let plateLine = "";
+let plateNote = "";
+let plateReading = false;
 let supplementChecks = null;
 let lookup = { q: "", saved: [], found: [], status: "", form: null };
 let editingId = "";
@@ -948,6 +951,12 @@ function addView() {
   return `
     <div class="top"><div><h1>${editing ? "Edit" : "Add"}</h1><p class="sub">${esc(formatDate(date))} · ${editing ? `Editing ${esc(draft.meal)} · ${countLabel}` : esc(personName())}</p></div></div>
     <div class="field"><div class="label">Meal</div><div class="segs">${MEALS.map((m) => `<button type="button" class="seg ${draft.meal === m ? "on" : ""}" data-meal="${esc(m)}">${esc(m)}</button>`).join("")}</div></div>
+    <div class="field">
+      <label class="label" for="plate-line">Describe the plate</label>
+      <input class="textin" id="plate-line" value="${esc(plateLine)}" placeholder="2 eggs, 15 g chia, coffee" autocomplete="off">
+      <button class="btn secondary" type="button" id="read-plate" ${plateReading ? "disabled" : ""}>Read this line</button>
+      ${plateNote ? `<p class="hint">${esc(plateNote)}</p>` : `<p class="hint">One tap matches this line to foods already on the menu.</p>`}
+    </div>
     ${plateBlock()}
     <div class="field"><label class="label" for="food-query">Search</label>
       <input class="textin" id="food-query" value="${esc(draft.foodQuery || "")}" placeholder="Search your dishes" autocomplete="off">
@@ -1888,6 +1897,7 @@ function onClick(e) {
     render();
     return;
   }
+  if (e.target.id === "read-plate") { readPlateLine(); return; }
   if (e.target.id === "save-entry") { addEntry(); return; }
   if (e.target.id === "add-another") { addAnother(); return; }
   if (e.target.id === "save-supplements") { saveSupplementTicks(); return; }
@@ -2158,7 +2168,58 @@ function onChange(e) {
   }
 }
 
+async function readPlateLine() {
+  plateLine = document.getElementById("plate-line")?.value || plateLine;
+  const text = plateLine.trim();
+  if (!text || plateReading) {
+    plateNote = text ? plateNote : "Type what you ate.";
+    render();
+    return;
+  }
+  plateReading = true;
+  plateNote = "Reading the line…";
+  render();
+  const foods = currentFoods().map((food) => ({
+    id: food.id,
+    name: food.name,
+    unit: food.unit === "ml" || food.unit === "count" ? food.unit : "g",
+  }));
+  try {
+    const response = await fetch("/vAI/api/plate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, foods }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      plateNote = data.error || "The plate reader did not answer.";
+      return;
+    }
+    const added = [];
+    for (const item of data.items || []) {
+      const amount = String(item.amount);
+      const existing = plate.find((line) => line.foodId === item.id);
+      if (existing) existing.amount = amount;
+      else plate.push({ foodId: item.id, amount, unit: item.unit, name: item.name });
+      added.push(item.name);
+    }
+    const missed = (data.unmatched || []).filter(Boolean);
+    plateNote = added.length
+      ? `Matched ${added.join(", ")}.${missed.length ? ` Not on the menu: ${missed.join(", ")}.` : ""}`
+      : "Nothing on the menu matched that line.";
+  } catch {
+    plateNote = "The plate reader did not answer.";
+  } finally {
+    plateReading = false;
+    render();
+  }
+}
+
 function onInput(e) {
+  if (e.target.id === "plate-line") {
+    plateLine = e.target.value;
+    return;
+  }
   const plateAmount = e.target.closest("[data-plate-amount]");
   if (plateAmount) {
     const index = Number(plateAmount.dataset.plateAmount);

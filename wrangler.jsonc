@@ -1,0 +1,13 @@
+{
+  "name": "diet-ai",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-02",
+  "assets": {
+    "directory": ".",
+    "binding": "ASSETS",
+    "run_worker_first": ["/vAI/api/*"]
+  },
+  "ai": {
+    "binding": "AI"
+  }
+}
