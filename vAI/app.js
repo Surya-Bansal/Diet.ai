@@ -1151,8 +1151,9 @@ function searchView() {
   return `
     <button class="back" type="button" id="search-back">Back</button>
     <h1>New food</h1>
-    <p class="sub">Search fills published averages for 100 g. Change the serving size and the numbers update for that serving.</p>
-    <div class="field"><label class="label" for="q">Name</label><input class="textin" id="q" value="${esc(lookup.q)}" placeholder="chayote dal sambhar" autocomplete="off"></div>
+    <p class="sub">Type the full name, then tap Search. A match fills published averages for 100 g. Change the serving size and the numbers update for that serving.</p>
+    <div class="field"><label class="label" for="q">Name</label><input class="textin" id="q" value="${esc(lookup.q)}" placeholder="chayote dal sambhar" autocomplete="off" enterkeyhint="search"></div>
+    <button class="btn secondary" type="button" id="search-go">Search</button>
     <p class="hint">${esc(lookup.status)}</p>
     ${results.map((r, i) => `
       <button type="button" class="result" data-pick="${i}" data-kind="${r.kind}">
@@ -1952,7 +1953,6 @@ function downloadLog(from, to) {
   download(filename, lines.join("\n"), "text/csv");
 }
 
-let searchTimer = 0;
 async function runSearch(q) {
   lookup.q = q;
   lookup.saved = searchSaved(currentFoods(), q);
@@ -2166,6 +2166,11 @@ function onClick(e) {
     lookup.form = formFromSearch(food);
     scrollTarget = "food-editor";
     render();
+    return;
+  }
+  if (e.target.id === "search-go") {
+    const box = document.getElementById("q");
+    runSearch(box ? box.value : lookup.q);
     return;
   }
   if (e.target.id === "search-back") {
@@ -2450,9 +2455,7 @@ function onInput(e) {
     return;
   }
   if (e.target.id === "q") {
-    clearTimeout(searchTimer);
-    const q = e.target.value;
-    searchTimer = setTimeout(() => runSearch(q), 350);
+    lookup.q = e.target.value;
   }
 }
 
@@ -2630,6 +2633,11 @@ if (params.has("selftest")) {
   });
   document.addEventListener("keydown", (e) => {
     if (onSliceKey(e)) return;
+    if (e.key === "Enter" && e.target?.id === "q") {
+      e.preventDefault();
+      runSearch(e.target.value);
+      return;
+    }
     if (e.key === "Escape" && chartOpen) {
       chartOpen = false;
       sliceDrag = "";
