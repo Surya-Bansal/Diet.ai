@@ -86,10 +86,156 @@ async function readPlate(request, env) {
   return json({ items, unmatched });
 }
 
+function clampNum(value, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.round(Math.min(n, max) * 10) / 10;
+}
+
+function clampInt(value, max) {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(n, max);
+}
+
+const THINK_KINDS = [
+  ["calories", (day, rules) => day.kcal <= rules.kcalMax],
+  ["protein", (day, rules) => day.protein >= rules.proteinMin],
+  ["fat", (day, rules) => day.fat <= rules.fatMax],
+  ["carbohydrate", (day, rules) => day.carb <= rules.carbMax],
+  ["sugar", (day, rules) => day.sugar < rules.sugarMax],
+  ["fiber", (day, rules) => day.fiber >= rules.fiberMin],
+];
+
+function thinkBrief(body) {
+  const person = ["Surya", "Sahi", "Nonu"].includes(body?.person) ? body.person : "This person";
+  const rules = {
+    kcalMax: clampNum(body?.rules?.kcalMax, 20000),
+    proteinMin: clampNum(body?.rules?.proteinMin, 1000),
+    fatMax: clampNum(body?.rules?.fatMax, 1000),
+    carbMax: clampNum(body?.rules?.carbMax, 2000),
+    sugarMax: clampNum(body?.rules?.sugarMax, 1000),
+    fiberMin: clampNum(body?.rules?.fiberMin, 500),
+  };
+  const days = [];
+  for (const row of (Array.isArray(body?.days) ? body.days : []).slice(0, 7)) {
+    const date = String(row?.date || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    if (!row?.logged) {
+      days.push({ date, logged: false });
+      continue;
+    }
+    days.push({
+      date,
+      logged: true,
+      kcal: Math.round(clampNum(row.kcal, 20000)),
+      protein: clampNum(row.protein, 1000),
+      fat: clampNum(row.fat, 1000),
+      carb: clampNum(row.carb, 2000),
+      sugar: clampNum(row.sugar, 1000),
+      fiber: clampNum(row.fiber, 500),
+      vitamins: clampInt(row.vitamins, 14),
+      minerals: clampInt(row.minerals, 13),
+    });
+  }
+  return { person, rules, days };
+}
+
+function factSheet(brief) {
+  const logged = brief.days.filter((day) => day.logged);
+  const lines = [
+    `Person: ${brief.person}`,
+    `Window: 7 days.`,
+    `Goals: calories at or under ${brief.rules.kcalMax}, protein at least ${brief.rules.proteinMin} g, fat at or under ${brief.rules.fatMax} g, carbohydrate at or under ${brief.rules.carbMax} g, sugar under ${brief.rules.sugarMax} g, fiber at least ${brief.rules.fiberMin} g.`,
+    "Vitamins are counted out of 14. Minerals are counted out of 13.",
+  ];
+  for (const day of brief.days) {
+    if (!day.logged) {
+      lines.push(`${day.date}: no food logged.`);
+      continue;
+    }
+    const on = [];
+    const off = [];
+    for (const [name, hit] of THINK_KINDS) (hit(day, brief.rules) ? on : off).push(name);
+    lines.push(
+      `${day.date}: ${day.kcal} kcal, ${day.protein} g protein, ${day.fat} g fat, ${day.carb} g carbohydrate, ${day.sugar} g sugar, ${day.fiber} g fiber, vitamins ${day.vitamins} of 14, minerals ${day.minerals} of 13. On goal: ${on.join(", ") || "none"}. Off goal: ${off.join(", ") || "none"}.`,
+    );
+  }
+  const tally = THINK_KINDS.map(([name, hit]) => `${name} on ${logged.filter((day) => hit(day, brief.rules)).length} of ${logged.length}`);
+  lines.push(`Logged days: ${logged.length}. Empty days: ${brief.days.length - logged.length}. ${tally.join(". ")}.`);
+  return lines.join("\n");
+}
+
+function allowedNumbers(text) {
+  const allowed = new Set();
+  for (const match of String(text).matchAll(/\d+(?:\.\d+)?/g)) {
+    allowed.add(match[0]);
+    const n = Number(match[0]);
+    if (Number.isFinite(n)) allowed.add(String(n));
+  }
+  return allowed;
+}
+
+function groundedLines(parsed, allowed) {
+  const rows = Array.isArray(parsed?.lines) ? parsed.lines : [];
+  const lines = [];
+  for (const row of rows) {
+    const line = String(row || "").replace(/\s+/g, " ").trim().slice(0, 220);
+    if (!line) continue;
+    const flat = line.replace(/(\d),(\d)/g, "$1$2");
+    const nums = flat.match(/\d+(?:\.\d+)?/g) || [];
+    if (!nums.every((n) => allowed.has(n) || allowed.has(String(Number(n))))) continue;
+    lines.push(line);
+    if (lines.length === 3) break;
+  }
+  return lines;
+}
+
+async function readThink(request, env) {
+  if (request.method === "GET") return json({ ok: true, model: MODEL, connected: Boolean(env.AI) });
+  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "The counts were not readable." }, 400);
+  }
+  const brief = thinkBrief(body);
+  if (!brief.days.some((day) => day.logged)) return json({ error: "Log a meal first." }, 400);
+  if (!env.AI) return json({ error: "Think is not connected." }, 500);
+  const facts = factSheet(brief);
+  let result;
+  try {
+    result = await env.AI.run(MODEL, {
+      messages: [
+        {
+          role: "system",
+          content: "You write three sentences for a diet log. Use only the facts in the user message. Do not invent foods, days, or numbers. Do not give medical advice. Do not tell them to change a saved meal. Sugar is on goal only when it is under the maximum. Plain sentences. No markdown. Reply with JSON only: {\"lines\":[\"...\",\"...\",\"...\"]}",
+        },
+        { role: "user", content: facts },
+      ],
+      max_tokens: 320,
+      temperature: 0,
+    });
+  } catch (err) {
+    return json({ error: "Think did not answer.", detail: String(err && err.message || err || "").slice(0, 180) }, 502);
+  }
+  const responseText = typeof result?.response === "string"
+    ? result.response
+    : JSON.stringify(result?.response ?? result ?? "");
+  const parsed = result?.response && typeof result.response === "object"
+    ? result.response
+    : readJson(responseText);
+  const lines = groundedLines(parsed, allowedNumbers(facts));
+  if (!lines.length) return json({ error: "The note did not stay on these numbers." }, 502);
+  return json({ lines });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/vAI/api/plate") return readPlate(request, env);
+    if (url.pathname === "/vAI/api/think") return readThink(request, env);
     return env.ASSETS.fetch(request);
   },
 };
