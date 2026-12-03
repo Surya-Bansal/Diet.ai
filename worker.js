@@ -227,7 +227,12 @@ async function readThink(request, env) {
     ? result.response
     : readJson(responseText);
   const lines = groundedLines(parsed, allowedNumbers(facts));
-  if (!lines.length) return json({ error: "The note did not stay on these numbers." }, 502);
+  if (!lines.length) {
+    return json({
+      error: "The note did not stay on these numbers.",
+      detail: responseText.slice(0, 400),
+    }, 502);
+  }
   return json({ lines });
 }
 
