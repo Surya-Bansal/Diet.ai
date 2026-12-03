@@ -145,9 +145,9 @@ function factSheet(brief) {
   const logged = brief.days.filter((day) => day.logged);
   const lines = [
     `Person: ${brief.person}`,
-    `Window: 7 days.`,
     `Goals: calories at or under ${brief.rules.kcalMax}, protein at least ${brief.rules.proteinMin} g, fat at or under ${brief.rules.fatMax} g, carbohydrate at or under ${brief.rules.carbMax} g, sugar under ${brief.rules.sugarMax} g, fiber at least ${brief.rules.fiberMin} g.`,
     "Vitamins are counted out of 14. Minerals are counted out of 13.",
+    `Days listed: ${brief.days.length}.`,
   ];
   for (const day of brief.days) {
     if (!day.logged) {
@@ -164,6 +164,23 @@ function factSheet(brief) {
   const tally = THINK_KINDS.map(([name, hit]) => `${name} on ${logged.filter((day) => hit(day, brief.rules)).length} of ${logged.length}`);
   lines.push(`Logged days: ${logged.length}. Empty days: ${brief.days.length - logged.length}. ${tally.join(". ")}.`);
   return lines.join("\n");
+}
+
+function candidateLines(parsed, responseText) {
+  const found = [];
+  const push = (line) => {
+    const text = String(line || "").trim();
+    if (text && !found.includes(text)) found.push(text);
+  };
+  if (Array.isArray(parsed?.lines)) {
+    parsed.lines.forEach(push);
+    return found;
+  }
+  if (typeof parsed?.lines === "string") push(parsed.lines);
+  const re = /"([^"\\]{20,})"/g;
+  let match;
+  while ((match = re.exec(String(responseText || "")))) push(match[1]);
+  return found;
 }
 
 function allowedNumbers(text) {
@@ -210,7 +227,7 @@ async function readThink(request, env) {
       messages: [
         {
           role: "system",
-          content: "You write three sentences for a diet log. Use only the facts in the user message. Do not invent foods, days, or numbers. Do not give medical advice. Do not tell them to change a saved meal. Sugar is on goal only when it is under the maximum. Plain sentences. No markdown. Reply with JSON only: {\"lines\":[\"...\",\"...\",\"...\"]}",
+          content: "You write three sentences for a diet log. Use only the facts in the user message. Do not invent foods, days, or numbers. Do not give medical advice. Do not tell them to change a saved meal. Sugar is on goal only when it is under the maximum. Plain sentences. No markdown. Reply with JSON only, and lines must be an array of three strings, like {\"lines\":[\"First sentence.\",\"Second sentence.\",\"Third sentence.\"]}",
         },
         { role: "user", content: facts },
       ],
@@ -226,12 +243,9 @@ async function readThink(request, env) {
   const parsed = result?.response && typeof result.response === "object"
     ? result.response
     : readJson(responseText);
-  const lines = groundedLines(parsed, allowedNumbers(facts));
+  const lines = groundedLines({ lines: candidateLines(parsed, responseText) }, allowedNumbers(facts));
   if (!lines.length) {
-    return json({
-      error: "The note did not stay on these numbers.",
-      detail: responseText.slice(0, 400),
-    }, 502);
+    return json({ error: "The note did not stay on these numbers.", detail: responseText.slice(0, 180) }, 502);
   }
   return json({ lines });
 }
