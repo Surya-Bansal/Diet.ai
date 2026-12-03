@@ -1,0 +1,455 @@
+export const PEOPLE = [
+  { id: "surya", name: "Surya" },
+  { id: "sahi", name: "Sahi" },
+  { id: "nonu", name: "Nonu" },
+];
+
+export function listForPerson(personId) {
+  return personId === "nonu" ? "nonu" : "home";
+}
+
+export function normalizeFood(food) {
+  const listId = food.listId === "nonu" ? "nonu" : "home";
+  return food.listId === listId ? food : { ...food, listId };
+}
+
+export const MEALS = ["Breakfast", "Lunch", "Snack", "Dinner", "Protocol"];
+
+export const VITAMINS = [
+  ["vit_a", "Retinol - A", "mcg"],
+  ["vit_b1", "Thiamine - B1", "mg"],
+  ["vit_b2", "Riboflavin - B2", "mg"],
+  ["vit_b3", "Niacin - B3", "mg"],
+  ["vit_b4", "Adenine - B4", "mg"],
+  ["vit_b5", "Pantothenic acid - B5", "mg"],
+  ["vit_b6", "Pyridoxine - B6", "mg"],
+  ["vit_b7", "Biotin - B7", "mcg"],
+  ["vit_b9", "Folate - B9", "mcg"],
+  ["vit_b12", "Cobalamin - B12", "mcg"],
+  ["vit_c", "Ascorbic acid - C", "mg"],
+  ["vit_d", "Calciferol - D", "mcg"],
+  ["vit_e", "Tocopherol - E", "mg"],
+  ["vit_k", "Phylloquinone - K", "mcg"],
+];
+
+export const MINERALS = [
+  ["min_na", "Sodium", "mg"],
+  ["min_k", "Potassium", "mg"],
+  ["min_ca", "Calcium", "mg"],
+  ["min_fe", "Iron", "mg"],
+  ["min_zn", "Zinc", "mg"],
+  ["min_i", "Iodine", "mcg"],
+  ["min_mg", "Magnesium", "mg"],
+  ["min_mn", "Manganese", "mg"],
+  ["min_cr", "Chromium", "mcg"],
+  ["min_cu", "Copper", "mg"],
+  ["min_mo", "Molybdenum", "mcg"],
+  ["min_p", "Phosphorus", "mg"],
+  ["min_se", "Selenium", "mcg"],
+];
+
+const VITAMIN_MIN = {
+  vit_a: 50, vit_b1: 0.1, vit_b2: 0.05, vit_b3: 1, vit_b4: 1,
+  vit_b5: 0.5, vit_b6: 0.1, vit_b7: 3, vit_b9: 20, vit_b12: 0.5,
+  vit_c: 10, vit_d: 1, vit_e: 1, vit_k: 5,
+};
+
+const MINERAL_MIN = {
+  min_na: 50, min_k: 150, min_ca: 50, min_fe: 1, min_zn: 1, min_i: 15,
+  min_mg: 20, min_mn: 0.1, min_cr: 1, min_cu: 0.1, min_mo: 5, min_p: 50, min_se: 5,
+};
+
+const MICRO_ALIAS = {
+  Vit_A_mcg: "vit_a", Vit_B1_mg: "vit_b1", Vit_B2_mg: "vit_b2", Vit_B3_mg: "vit_b3",
+  Vit_B4: "vit_b4", Vit_B5_mg: "vit_b5", Vit_B6_mg: "vit_b6", Vit_B7_mcg: "vit_b7",
+  Vit_B9_mcg: "vit_b9", Vit_B12_mcg: "vit_b12", Vit_C_mg: "vit_c", Vit_D_mcg: "vit_d",
+  Vit_E_mg: "vit_e", Vit_K_mcg: "vit_k",
+  Min_Na_mg: "min_na", Min_K_mg: "min_k", Min_Ca_mg: "min_ca", Min_Fe_mg: "min_fe",
+  Min_Zn_mg: "min_zn", Min_I_mcg: "min_i", Min_Mg_mg: "min_mg", Min_Mn_mg: "min_mn",
+  Min_Cr_mcg: "min_cr", Min_Cu_mg: "min_cu", Min_Mo_mcg: "min_mo", Min_P_mg: "min_p",
+  Min_Se_mcg: "min_se",
+};
+
+export function microValue(micros, key) {
+  if (!micros) return null;
+  if (micros[key] != null && micros[key] !== "") return micros[key];
+  for (const [alias, canon] of Object.entries(MICRO_ALIAS)) {
+    if (canon === key && micros[alias] != null && micros[alias] !== "") return micros[alias];
+  }
+  return null;
+}
+
+function canonMicro(key) {
+  return MICRO_ALIAS[key] || key;
+}
+
+export function defaultGoals() {
+  const base = {
+    kcal: 1800,
+    protein: 80,
+    fatMax: 60,
+    carbMax: 200,
+    sugarMax: 36,
+    fiberMin: 25,
+    vitamins: { ...VITAMIN_MIN },
+    minerals: { ...MINERAL_MIN },
+    supplements: [],
+    restingBurn: 0,
+  };
+  const exercises = () => ["Push", "Pull, Legs & Abs", "Hiking"];
+  return {
+    surya: { ...base, kcal: 2050, protein: 130, fiberMin: 30, restingBurn: 1500, vitamins: { ...VITAMIN_MIN }, minerals: { ...MINERAL_MIN }, exercises: exercises() },
+    sahi: { ...base, vitamins: { ...VITAMIN_MIN }, minerals: { ...MINERAL_MIN }, exercises: exercises() },
+    nonu: { ...base, vitamins: { ...VITAMIN_MIN }, minerals: { ...MINERAL_MIN }, exercises: exercises() },
+  };
+}
+
+export function round1(n) {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+export function fromLabelTotals(src) {
+  const fat = Number(src.fat) || 0;
+  const satKnown = src.sat !== null && src.sat !== undefined && src.sat !== "";
+  const sat = satKnown ? Number(src.sat) || 0 : 0;
+  const fiber = Number(src.fiber) || 0;
+  const sugarKnown = src.sugar !== null && src.sugar !== undefined && src.sugar !== "";
+  const sugar = sugarKnown ? Number(src.sugar) || 0 : 0;
+  const carb = Number(src.carb) || 0;
+  const cholesterolKnown = src.cholesterol !== null && src.cholesterol !== undefined && src.cholesterol !== "";
+  return {
+    kcal: round1(src.kcal),
+    protein: round1(src.protein),
+    fatUnsat: round1(Math.max(0, fat - sat)),
+    fatSat: round1(sat),
+    fatSplit: satKnown,
+    carbOther: round1(Math.max(0, carb - sugar - fiber)),
+    sugar: round1(sugar),
+    fiber: round1(fiber),
+    sugarKnown,
+    cholesterol: cholesterolKnown ? round1(src.cholesterol) : null,
+    cholesterolKnown,
+  };
+}
+
+export function referenceAmount(food, unit) {
+  const use = unit || food.unit || "g";
+  if (use === "count") {
+    if (food.unit === "count" && Number(food.perAmount) > 0) return Number(food.perAmount);
+    return Number(food.servingCount) > 0 ? Number(food.servingCount) : 1;
+  }
+  if (food.unit !== "count" && Number(food.perAmount) > 0) return Number(food.perAmount);
+  if (/per\s*100\s*(g|ml)\b/i.test(String(food.source || ""))) return 100;
+  const grams = Number(food.servingGrams);
+  return grams > 0 ? grams : 0;
+}
+
+export function scaleFood(food, amount, unit) {
+  const use = unit || food.unit;
+  const basis = referenceAmount(food, use);
+  const factor = basis ? Number(amount) / basis : 0;
+  const n = (v) => round1((Number(v) || 0) * factor);
+  const cholesterolKnown = food.cholesterolKnown !== false && food.cholesterol != null && food.cholesterol !== "";
+  const micros = {};
+  for (const [k, v] of Object.entries(food.micros || {})) {
+    if (v === null || v === undefined || v === "") continue;
+    const key = canonMicro(k);
+    micros[key] = round1((micros[key] || 0) + Number(v) * factor);
+  }
+  return {
+    kcal: n(food.kcal),
+    protein: n(food.protein),
+    fatUnsat: n(food.fatUnsat),
+    fatSat: n(food.fatSat),
+    fatSplit: food.fatSplit !== false,
+    carbOther: n(food.carbOther),
+    sugar: n(food.sugar),
+    fiber: n(food.fiber),
+    sugarKnown: food.sugarKnown !== false,
+    cholesterol: cholesterolKnown ? n(food.cholesterol) : null,
+    cholesterolKnown,
+    micros,
+    factor,
+  };
+}
+
+export function fatTotal(row) {
+  return (Number(row.fatUnsat) || 0) + (Number(row.fatSat) || 0);
+}
+
+export function carbTotal(row) {
+  return (Number(row.carbOther) || 0) + (Number(row.sugar) || 0) + (Number(row.fiber) || 0);
+}
+
+export function sumEntries(entries) {
+  const totals = {
+    kcal: 0, protein: 0, fatUnsat: 0, fatSat: 0,
+    carbOther: 0, sugar: 0, fiber: 0, micros: {},
+  };
+  for (const e of entries) {
+    totals.kcal += Number(e.kcal) || 0;
+    totals.protein += Number(e.protein) || 0;
+    totals.carbOther += Number(e.carbOther) || 0;
+    totals.sugar += Number(e.sugar) || 0;
+    totals.fiber += Number(e.fiber) || 0;
+    totals.fatUnsat += Number(e.fatUnsat) || 0;
+    totals.fatSat += Number(e.fatSat) || 0;
+    for (const [k, v] of Object.entries(e.micros || {})) {
+      const key = canonMicro(k);
+      totals.micros[key] = (totals.micros[key] || 0) + (Number(v) || 0);
+    }
+  }
+  for (const k of Object.keys(totals)) {
+    if (k === "micros") continue;
+    totals[k] = round1(totals[k]);
+  }
+  totals.fat = round1(totals.fatUnsat + totals.fatSat);
+  totals.carb = round1(totals.carbOther + totals.sugar + totals.fiber);
+  return totals;
+}
+
+export function hitCount(totals, keys, minimums) {
+  let n = 0;
+  for (const key of keys) {
+    const got = Number(totals.micros[key]) || 0;
+    const min = Number(minimums?.[key]) || 0;
+    if (got > min) n += 1;
+  }
+  return n;
+}
+
+export function foodsText(entries) {
+  return entries.map((e) => {
+    const n = Number(e.amount);
+    const shown = Number.isInteger(n) ? String(n) : String(round1(n));
+    if (e.unit === "count") return `${shown}x ${e.name}`;
+    if (e.unit === "ml") return `${shown}ml ${e.name}`;
+    return `${shown}g ${e.name}`;
+  }).join("; ");
+}
+
+export function orderedEntries(entries) {
+  const rank = (meal) => {
+    const index = MEALS.indexOf(meal);
+    return index < 0 ? MEALS.length : index;
+  };
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => rank(a.entry.meal) - rank(b.entry.meal) || a.index - b.index)
+    .map((row) => row.entry);
+}
+
+export function mealGroups(entries) {
+  const order = [];
+  const map = new Map();
+  for (const e of orderedEntries(entries)) {
+    if (!map.has(e.meal)) {
+      map.set(e.meal, []);
+      order.push(e.meal);
+    }
+    map.get(e.meal).push(e);
+  }
+  return order.map((meal) => ({ meal, entries: map.get(meal), totals: sumEntries(map.get(meal)) }));
+}
+
+export function chartBurn(activity, resting) {
+  return round1((Number(activity) || 0) + (Number(resting) || 0));
+}
+
+export function datesBetween(from, to) {
+  if (!from || !to || from > to) return [];
+  const out = [];
+  const [y, m, d] = from.split("-").map(Number);
+  const cursor = new Date(y, m - 1, d);
+  while (todayISO(cursor) <= to) {
+    out.push(todayISO(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return out;
+}
+
+function shiftISO(iso, days) {
+  const [y, m, d] = String(iso || "").split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const cursor = new Date(y, m - 1, d);
+  cursor.setDate(cursor.getDate() + days);
+  return todayISO(cursor);
+}
+
+export function logChartDates(loggedAsc, { custom = false, from = "", to = "", count = 7, end = "" } = {}) {
+  if (custom) return datesBetween(from, to);
+  const logged = (loggedAsc || []).filter(Boolean);
+  const anchor = end || logged[logged.length - 1] || "";
+  if (!anchor) return [];
+  const days = Math.max(1, Number(count) || 7);
+  return datesBetween(shiftISO(anchor, 1 - days), anchor);
+}
+
+export function chartSlice(count, start, end) {
+  const n = Math.max(0, Math.trunc(Number(count) || 0));
+  if (n <= 1) return [0, 0];
+  const minSpan = 1;
+  let lo = Math.round(Number(start));
+  let hi = Math.round(Number(end));
+  if (!Number.isFinite(lo)) lo = 0;
+  if (!Number.isFinite(hi)) hi = n - 1;
+  if (lo > hi) [lo, hi] = [hi, lo];
+  lo = Math.max(0, Math.min(n - 1, lo));
+  hi = Math.max(0, Math.min(n - 1, hi));
+  if (hi - lo >= minSpan) return [lo, hi];
+  const mid = (lo + hi) / 2;
+  lo = Math.round(mid - minSpan / 2);
+  hi = lo + minSpan;
+  if (lo < 0) {
+    lo = 0;
+    hi = minSpan;
+  }
+  if (hi > n - 1) {
+    hi = n - 1;
+    lo = hi - minSpan;
+  }
+  return [lo, hi];
+}
+
+export function nearestChartIndex(x, left, plotWidth, count) {
+  const n = Math.max(0, Math.trunc(Number(count) || 0));
+  if (n <= 1) return 0;
+  const width = Number(plotWidth) || 0;
+  const t = width ? (Number(x) - Number(left)) / width : 0;
+  return Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
+}
+
+export function meanLogged(rows, pick) {
+  const logged = (rows || []).filter((row) => row && !row.gap);
+  if (!logged.length) return 0;
+  return logged.reduce((sum, row) => sum + (Number(pick(row)) || 0), 0) / logged.length;
+}
+
+export function onGoal(kind, totals, goals) {
+  const fields = { kcal: "kcal", protein: "protein", fat: "fat", carb: "carb", sugar: "sugar", fiber: "fiber" };
+  const value = Number(totals?.[fields[kind] || "kcal"]) || 0;
+  if (kind === "kcal") return value <= Number(goals.kcal);
+  if (kind === "protein") return value >= Number(goals.protein);
+  if (kind === "fat") return value <= Number(goals.fatMax);
+  if (kind === "sugar") return value < Number(goals.sugarMax);
+  if (kind === "carb") return value <= Number(goals.carbMax);
+  if (kind === "fiber") return value >= Number(goals.fiberMin);
+  return false;
+}
+
+export function todayISO(d = new Date()) {
+  const z = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+}
+
+export function formatDate(iso) {
+  const [y, m, day] = iso.split("-").map(Number);
+  const d = new Date(y, m - 1, day);
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+}
+
+export function selfTest(foods) {
+  const lines = [];
+  const check = (name, cond, detail) => lines.push(`${cond ? "PASS" : "FAIL"} ${name}${cond ? "" : " " + detail}`);
+  const chicken = foods.find((f) => f.name.startsWith("Chicken Breast"));
+  const c = scaleFood(chicken, 180, "g");
+  check("chicken 180 kcal", Math.abs(c.kcal - 360) < 0.05, c.kcal);
+  check("chicken protein", Math.abs(c.protein - 55.8) < 0.05, c.protein);
+  check("chicken fat parts", Math.abs(fatTotal(c) - 14.4) < 0.05, fatTotal(c));
+  const whey = foods.find((f) => f.name.includes("Whey"));
+  const w = scaleFood(whey, 2, "count");
+  check("whey 2 servings", Math.abs(w.kcal - 260) < 0.05, w.kcal);
+  const chia = foods.find((f) => f.name.startsWith("Chia"));
+  const ch = scaleFood(chia, 24, "g");
+  check("chia 24g scales from 15g", Math.abs(ch.kcal - 70 * 24 / 15) < 0.15, ch.kcal);
+  const milk = foods.find((f) => f.name.includes("2% Milk"));
+  const mk = scaleFood(milk, 250, "g");
+  check("milk calories", Math.abs(mk.kcal - 130) < 0.05, mk.kcal);
+  check("milk carb parts sum to 13", Math.abs(carbTotal(mk) - 13) < 0.05, carbTotal(mk));
+  const oj = foods.find((f) => f.name.includes("Tropicana"));
+  const o = scaleFood(oj, 250, "g");
+  check("juice carb parts sum to 12", Math.abs(carbTotal(o) - 12) < 0.05, carbTotal(o));
+  const berries = foods.find((f) => f.name.includes("berry"));
+  const b = scaleFood(berries, 80, "g");
+  check("berries carb parts sum to 11", Math.abs(carbTotal(b) - 11) < 0.05, carbTotal(b));
+  const split = fromLabelTotals({ kcal: 97, protein: 3.4, fat: 4.4, sat: null, carb: 10.6, sugar: 3.3, fiber: 3.5 });
+  check("sambar other carbs", Math.abs(split.carbOther - 3.8) < 0.05, split.carbOther);
+  check("sambar fat kept as total", split.fatSplit === false && Math.abs(fatTotal(split) - 4.4) < 0.05, fatTotal(split));
+  const plate = scaleFood({ ...split, unit: "g", servingGrams: 100, micros: {} }, 350, "g");
+  check("sambar 350g calories", Math.abs(plate.kcal - 339.5) < 0.2, plate.kcal);
+  const totals = sumEntries([
+    { ...c, fatSplit: true, micros: {} },
+    { ...plate, micros: {} },
+  ]);
+  check("day fat adds", Math.abs(totals.fat - (14.4 + 15.4)) < 0.2, totals.fat);
+  check("unknown sat counts as unsaturated", Math.abs(totals.fatUnsat - (c.fatUnsat + plate.fatUnsat)) < 0.2, totals.fatUnsat);
+  check("day has no unsplit fat", totals.fatUnsplit == null);
+  check("day carbs add", Math.abs(totals.carb - carbTotal(plate)) < 0.2, totals.carb);
+  const greens = scaleFood(foods.find((f) => f.name.includes("Greens")), 1, "count");
+  const gday = sumEntries([greens]);
+  const mins = defaultGoals().surya;
+  check("sheet vitamin columns", VITAMINS.length === 14, VITAMINS.length);
+  check("sheet mineral columns", MINERALS.length === 13, MINERALS.length);
+  check("greens vitamins", hitCount(gday, VITAMINS.map(([k]) => k), mins.vitamins) === 8, hitCount(gday, VITAMINS.map(([k]) => k), mins.vitamins));
+  check("greens minerals", hitCount(gday, MINERALS.map(([k]) => k), mins.minerals) === 2, hitCount(gday, MINERALS.map(([k]) => k), mins.minerals));
+  const pill = scaleFood(foods.find((f) => f.name.includes("B12")), 1, "count");
+  check("b12 pill counts", hitCount(sumEntries([pill]), ["vit_b12"], mins.vitamins) === 1, pill.micros.vit_b12);
+  check("nonu has her own list", listForPerson("nonu") === "nonu" && listForPerson("surya") === "home" && listForPerson("sahi") === "home");
+  check("sheet foods stay with Surya and Sahi", normalizeFood(foods[0]).listId === "home");
+  const two = scaleFood({ kcal: 100, protein: 0, fatUnsat: 0, fatSat: 0, fatSplit: true, carbOther: 0, sugar: 0, fiber: 0, unit: "count", servingCount: 2, micros: {} }, 1, "count");
+  check("count serving of 2", Math.abs(two.kcal - 50) < 0.05, two.kcal);
+  const ml = scaleFood({ kcal: 40, protein: 0, fatUnsat: 0, fatSat: 0, fatSplit: true, carbOther: 0, sugar: 0, fiber: 0, unit: "ml", servingGrams: 200, micros: {} }, 100, "ml");
+  check("ml scales like a serving", Math.abs(ml.kcal - 20) < 0.05, ml.kcal);
+  const legacy = scaleFood({
+    kcal: 97, protein: 3.4, fatUnsat: 4.4, fatSat: 0, fatSplit: false,
+    carbOther: 3.8, sugar: 3.3, fiber: 3.5, sugarKnown: true,
+    unit: "ml", servingGrams: 350, source: "Approximate, per 100 g.", micros: {},
+  }, 350, "ml");
+  check("eaten amount uses per 100 g when the serving label drifted", Math.abs(legacy.kcal - 339.5) < 0.2, legacy.kcal);
+  const matched = scaleFood({
+    kcal: 291, protein: 10.2, fatUnsat: 13.2, fatSat: 0, fatSplit: false,
+    carbOther: 11.4, sugar: 9.9, fiber: 10.5, sugarKnown: true,
+    unit: "g", servingGrams: 300, perAmount: 300, source: "Approximate, per 100 g.", micros: {},
+  }, 150, "g");
+  check("rescaled serving is the basis", Math.abs(matched.kcal - 145.5) < 0.2, matched.kcal);
+  const labeled = fromLabelTotals({ kcal: 100, protein: 0, fat: 10, sat: 5, carb: 30, sugar: 8, fiber: 4, cholesterol: 30 });
+  check("label fat remainder", labeled.fatUnsat === 5 && labeled.fatSat === 5, labeled.fatUnsat);
+  check("label carb remainder", labeled.carbOther === 18, labeled.carbOther);
+  check("cholesterol stored in mg", labeled.cholesterol === 30 && labeled.cholesterolKnown === true, labeled.cholesterol);
+  const noChol = fromLabelTotals({ kcal: 1, protein: 0, fat: 1, sat: "", carb: 1, sugar: 0, fiber: 0, cholesterol: "" });
+  check("blank cholesterol stays unknown", noChol.cholesterolKnown === false && noChol.cholesterol == null);
+  const half = scaleFood({ ...labeled, unit: "g", servingGrams: 100, micros: {} }, 50, "g");
+  check("cholesterol scales with the portion", half.cholesterol === 15, half.cholesterol);
+  const firstGoals = defaultGoals();
+  firstGoals.surya.exercises.push("Extra");
+  const freshGoals = defaultGoals();
+  check("exercise sets start as three", freshGoals.surya.exercises.join("|") === "Push|Pull, Legs & Abs|Hiking");
+  check("exercise lists stay separate", freshGoals.sahi.exercises.length === 3 && freshGoals.nonu.exercises.length === 3);
+  const ordered = orderedEntries([
+    { meal: "Lunch", name: "later" },
+    { meal: "Breakfast", name: "first" },
+    { meal: "Snack", name: "mid" },
+    { meal: "Breakfast", name: "second" },
+  ]).map((entry) => `${entry.meal}:${entry.name}`);
+  check("meals stay in breakfast to protocol order", ordered.join("|") === "Breakfast:first|Breakfast:second|Lunch:later|Snack:mid", ordered.join("|"));
+  check("surya resting burn is 1500", defaultGoals().surya.restingBurn === 1500 && defaultGoals().sahi.restingBurn === 0);
+  check("chart burn adds rest", chartBurn(420, 1500) === 1920, chartBurn(420, 1500));
+  const logged = ["2026-11-01", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-08", "2026-11-09", "2026-11-10"];
+  check("chart defaults to the last 7 days", logChartDates(logged, { end: "2026-11-10" }).join(",") === "2026-11-04,2026-11-05,2026-11-06,2026-11-07,2026-11-08,2026-11-09,2026-11-10");
+  check("last 7 days include days with no log", logChartDates(["2026-11-01", "2026-11-03"], { end: "2026-11-05" }).join(",") === "2026-10-30,2026-10-31,2026-11-01,2026-11-02,2026-11-03,2026-11-04,2026-11-05");
+  check("custom chart range keeps gaps", logChartDates(logged, { custom: true, from: "2026-11-01", to: "2026-11-04" }).join(",") === "2026-11-01,2026-11-02,2026-11-03,2026-11-04");
+  check("slice keeps the handles in order", chartSlice(30, 20, 8).join(",") === "8,20");
+  check("slice stays at least two days", chartSlice(30, 10, 10).join(",") === "10,11");
+  check("nearest day follows the finger", nearestChartIndex(100, 0, 200, 5) === 2);
+  const suryaGoals = defaultGoals().surya;
+  check("calorie goal is a ceiling", onGoal("kcal", { kcal: 2050 }, suryaGoals) && !onGoal("kcal", { kcal: 2051 }, suryaGoals));
+  check("protein goal is a minimum", onGoal("protein", { protein: 130 }, suryaGoals) && !onGoal("protein", { protein: 129 }, suryaGoals));
+  check("sugar goal is strict", !onGoal("sugar", { sugar: 36 }, suryaGoals) && onGoal("sugar", { sugar: 35 }, suryaGoals));
+  check("fiber goal is a minimum", suryaGoals.fiberMin === 30 && onGoal("fiber", { fiber: 30 }, suryaGoals) && !onGoal("fiber", { fiber: 29 }, suryaGoals));
+  const skipped = meanLogged(
+    [{ gap: false, eaten: 100 }, { gap: true, eaten: 0 }, { gap: false, eaten: 300 }],
+    (row) => row.eaten,
+  );
+  check("averages skip days with no food", skipped === 200, skipped);
+  return lines;
+}

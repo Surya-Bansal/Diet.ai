@@ -30,6 +30,13 @@ let date = todayISO();
 let notice = "";
 let draft = { meal: "Lunch", category: "", foodId: "", amount: "", unit: "", foodQuery: "" };
 let plate = [];
+let plateLine = "";
+let plateNote = "";
+let plateReading = false;
+let thinkLines = [];
+let thinkKey = "";
+let thinkBusy = false;
+let thinkError = "";
 let supplementChecks = null;
 let lookup = { q: "", saved: [], found: [], status: "", form: null };
 let editingId = "";
@@ -291,14 +298,19 @@ function supplementEditor() {
     </div>`;
 }
 
+function robotMark(cls) {
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="1.35" r="1.15" fill="currentColor"></circle><path d="M12 2.5V4.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path><rect x="3.4" y="4.9" width="17.2" height="15.4" rx="4" fill="none" stroke="currentColor" stroke-width="1.7"></rect><path d="M12 7.1v5.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path><path d="M9.2 8.2a2.2 2.2 0 0 0-1.8 2.3c0 1.2.9 1.9 1.9 1.9M14.8 8.2a2.2 2.2 0 0 1 1.8 2.3c0 1.2-.9 1.9-1.9 1.9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"></path><path d="M9.4 8.1c.3-1.2 1.4-1.8 2.6-1.4M14.6 8.1c-.3-1.2-1.4-1.8-2.6-1.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"></path><circle cx="9" cy="15.7" r="1.2" fill="currentColor"></circle><circle cx="15" cy="15.7" r="1.2" fill="currentColor"></circle></svg>`;
+}
+
 function icon(name) {
+  if (name === "think") return robotMark("nav-mark");
   const emoji = { today: "🧾", add: "🍽️", foods: "📕", log: "📜", goals: "🎯" };
   return `<span class="nav-emoji">${emoji[name] || ""}</span>`;
 }
 
 function nav(active) {
   const item = (id, label) => `<button type="button" data-nav="${id}" class="${active === id ? "on" : ""}">${icon(id)}${label}</button>`;
-  return `<nav class="nav">${item("today", "Record")}${item("add", "Add")}${item("foods", "Menu")}${item("log", "Log")}${item("goals", "Goals")}</nav>`;
+  return `<nav class="nav">${item("today", "Record")}${item("add", "Add")}${item("foods", "Menu")}${item("log", "Log")}${item("think", "Think")}${item("goals", "Goals")}</nav>`;
 }
 
 function banner() {
@@ -948,6 +960,12 @@ function addView() {
   return `
     <div class="top"><div><h1>${editing ? "Edit" : "Add"}</h1><p class="sub">${esc(formatDate(date))} · ${editing ? `Editing ${esc(draft.meal)} · ${countLabel}` : esc(personName())}</p></div></div>
     <div class="field"><div class="label">Meal</div><div class="segs">${MEALS.map((m) => `<button type="button" class="seg ${draft.meal === m ? "on" : ""}" data-meal="${esc(m)}">${esc(m)}</button>`).join("")}</div></div>
+    <div class="field">
+      <label class="label" for="plate-line">Describe the plate</label>
+      <input class="textin" id="plate-line" value="${esc(plateLine)}" placeholder="2 eggs, 15 g chia, coffee" autocomplete="off">
+      <button class="btn secondary" type="button" id="read-plate" ${plateReading ? "disabled" : ""}>Read this line</button>
+      ${plateNote ? `<p class="hint">${esc(plateNote)}</p>` : `<p class="hint">One tap matches this line to foods already on the menu.</p>`}
+    </div>
     ${plateBlock()}
     <div class="field"><label class="label" for="food-query">Search</label>
       <input class="textin" id="food-query" value="${esc(draft.foodQuery || "")}" placeholder="Search your dishes" autocomplete="off">
@@ -1298,6 +1316,102 @@ function captureFoodForm() {
   }
 }
 
+function thinkWindow() {
+  const g = goals();
+  const byDate = entriesByDate();
+  const dates = logChartDates([...byDate.keys()].sort(), { end: todayISO(), count: 7 });
+  const rows = dates.map((iso) => {
+    const entries = byDate.get(iso);
+    if (!entries) return { date: iso, logged: false };
+    const totals = sumEntries(entries);
+    return {
+      date: iso,
+      logged: true,
+      totals,
+      vitamins: hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins),
+      minerals: hitCount(totals, MINERALS.map(([k]) => k), g.minerals),
+    };
+  });
+  return { g, rows };
+}
+
+function thinkPayload(pack) {
+  return {
+    person: personName(),
+    rules: {
+      kcalMax: Number(pack.g.kcal) || 0,
+      proteinMin: Number(pack.g.protein) || 0,
+      fatMax: Number(pack.g.fatMax) || 0,
+      carbMax: Number(pack.g.carbMax) || 0,
+      sugarMax: Number(pack.g.sugarMax) || 0,
+      fiberMin: Number(pack.g.fiberMin) || 0,
+    },
+    days: pack.rows.map((row) => row.logged ? {
+      date: row.date,
+      logged: true,
+      kcal: Math.round(row.totals.kcal),
+      protein: round1(row.totals.protein),
+      fat: round1(row.totals.fat),
+      carb: round1(row.totals.carb),
+      sugar: round1(row.totals.sugar),
+      fiber: round1(row.totals.fiber),
+      vitamins: row.vitamins,
+      minerals: row.minerals,
+    } : { date: row.date, logged: false }),
+  };
+}
+
+function thinkView() {
+  const pack = thinkWindow();
+  const payload = thinkPayload(pack);
+  const key = JSON.stringify(payload);
+  const logged = pack.rows.filter((row) => row.logged);
+  const fresh = thinkKey === key && thinkLines.length;
+  const kinds = [
+    ["kcal", "Calories", "var(--copper)"],
+    ["protein", "Protein", "var(--sage)"],
+    ["fat", "Fat", "var(--wheat)"],
+    ["carb", "Carbohydrate", "var(--copper)"],
+    ["sugar", "Sugar", "var(--copper)"],
+    ["fiber", "Fiber", "var(--sage)"],
+  ];
+  const rows = kinds.map(([kind, name, color]) => {
+    const hit = logged.filter((row) => onGoal(kind, row.totals, pack.g)).length;
+    return `<div class="metric"><div class="name">${name}</div><div class="val">${hit} of ${logged.length} <span>days</span></div>${bar(hit, logged.length, color, false)}</div>`;
+  }).join("");
+  const today = pack.rows.find((row) => row.date === todayISO());
+  const todayLine = today?.logged
+    ? `${kcal(today.totals.kcal)} kcal · ${fmt(today.totals.protein)} g protein · ${fmt(today.totals.fat)} g fat · ${fmt(today.totals.carb)} g carbohydrate · ${fmt(today.totals.sugar)} g sugar · ${fmt(today.totals.fiber)} g fiber · vitamins ${today.vitamins}/${VITAMINS.length} · minerals ${today.minerals}/${MINERALS.length}`
+    : "No food logged.";
+  const emptyDays = pack.rows.length - logged.length;
+  const gapNote = logged.length
+    ? `${emptyDays ? `${emptyDays} of these 7 days have no food, so they are left out. ` : ""}Sugar counts only when it is under the maximum.`
+    : "No food in the last 7 days.";
+  const note = fresh
+    ? `<ol class="think-lines">${thinkLines.map((line) => `<li>${esc(line)}</li>`).join("")}</ol>`
+    : `<p class="hint">${thinkBusy ? "Writing a note from these counts…" : "Tap the button for a short note about these days."}</p>`;
+  return `
+    <div class="top">
+      <div class="think-title">
+        ${robotMark("think-logo")}
+        <div>
+          <h1>Think</h1>
+          <p class="sub">Last 7 days</p>
+        </div>
+      </div>
+      <select class="who" id="person">${PEOPLE.map((p) => `<option value="${p.id}" ${p.id === person ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+    </div>
+    ${banner()}
+    <p class="hint">Counts come from this log. The note can only use those counts. Nothing here changes a saved meal.</p>
+    <h2>Today</h2>
+    <p class="foods">${esc(todayLine)}</p>
+    <h2>Days on goal</h2>
+    <div class="card">${logged.length ? rows : `<p class="hint">No logged days in this week.</p>`}</div>
+    <p class="hint">${esc(gapNote)}</p>
+    <div class="card">${note}${thinkError ? `<p class="warn">${esc(thinkError)}</p>` : ""}</div>
+    <button class="btn" type="button" id="think-go" ${thinkBusy || !logged.length ? "disabled" : ""}>${thinkBusy ? "Writing…" : fresh ? "Write it again" : "Write the note"}</button>`;
+}
+
 function render() {
   if (!skipCapture) captureFoodForm();
   skipCapture = false;
@@ -1307,7 +1421,7 @@ function render() {
   const focusId = focus?.id;
   const start = focus?.selectionStart;
   const html = {
-    today: todayView, add: addView, search: searchView, foods: foodsView, log: logView, goals: goalsView,
+    today: todayView, add: addView, search: searchView, foods: foodsView, log: logView, think: thinkView, goals: goalsView,
   }[view] || todayView;
   const active = view === "search" ? (searchReturn === "foods" ? "foods" : "add") : view;
   const body = html();
@@ -1888,6 +2002,8 @@ function onClick(e) {
     render();
     return;
   }
+  if (e.target.id === "read-plate") { readPlateLine(); return; }
+  if (e.target.id === "think-go") { askThink(); return; }
   if (e.target.id === "save-entry") { addEntry(); return; }
   if (e.target.id === "add-another") { addAnother(); return; }
   if (e.target.id === "save-supplements") { saveSupplementTicks(); return; }
@@ -2158,7 +2274,98 @@ function onChange(e) {
   }
 }
 
+async function askThink() {
+  if (thinkBusy) return;
+  const payload = thinkPayload(thinkWindow());
+  if (!payload.days.some((day) => day.logged)) {
+    thinkError = "Log a meal first.";
+    thinkLines = [];
+    thinkKey = "";
+    render();
+    return;
+  }
+  const key = JSON.stringify(payload);
+  thinkBusy = true;
+  thinkError = "";
+  render();
+  try {
+    const response = await fetch("/api/think", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !Array.isArray(data.lines) || !data.lines.length) {
+      thinkLines = [];
+      thinkKey = "";
+      thinkError = data.error || "Think did not answer.";
+      return;
+    }
+    thinkLines = data.lines.map((line) => String(line)).slice(0, 3);
+    thinkKey = key;
+    thinkError = "";
+  } catch {
+    thinkLines = [];
+    thinkKey = "";
+    thinkError = "Think did not answer.";
+  } finally {
+    thinkBusy = false;
+    render();
+  }
+}
+
+async function readPlateLine() {
+  plateLine = document.getElementById("plate-line")?.value || plateLine;
+  const text = plateLine.trim();
+  if (!text || plateReading) {
+    plateNote = text ? plateNote : "Type what you ate.";
+    render();
+    return;
+  }
+  plateReading = true;
+  plateNote = "Reading the line…";
+  render();
+  const foods = currentFoods().map((food) => ({
+    id: food.id,
+    name: food.name,
+    unit: food.unit === "ml" || food.unit === "count" ? food.unit : "g",
+  }));
+  try {
+    const response = await fetch("/api/plate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, foods }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      plateNote = data.error || "The plate reader did not answer.";
+      return;
+    }
+    const added = [];
+    for (const item of data.items || []) {
+      const amount = String(item.amount);
+      const existing = plate.find((line) => line.foodId === item.id);
+      if (existing) existing.amount = amount;
+      else plate.push({ foodId: item.id, amount, unit: item.unit, name: item.name });
+      added.push(item.name);
+    }
+    const missed = (data.unmatched || []).filter(Boolean);
+    plateNote = added.length
+      ? `Matched ${added.join(", ")}.${missed.length ? ` Not on the menu: ${missed.join(", ")}.` : ""}`
+      : "Nothing on the menu matched that line.";
+  } catch {
+    plateNote = "The plate reader did not answer.";
+  } finally {
+    plateReading = false;
+    render();
+  }
+}
+
 function onInput(e) {
+  if (e.target.id === "plate-line") {
+    plateLine = e.target.value;
+    return;
+  }
   const plateAmount = e.target.closest("[data-plate-amount]");
   if (plateAmount) {
     const index = Number(plateAmount.dataset.plateAmount);

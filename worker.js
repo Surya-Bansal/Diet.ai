@@ -253,8 +253,8 @@ async function readThink(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/vAI/api/plate") return readPlate(request, env);
-    if (url.pathname === "/vAI/api/think") return readThink(request, env);
+    if (url.pathname === "/api/plate" || url.pathname === "/vAI/api/plate") return readPlate(request, env);
+    if (url.pathname === "/api/think" || url.pathname === "/vAI/api/think") return readThink(request, env);
     return env.ASSETS.fetch(request);
   },
 };

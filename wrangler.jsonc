@@ -5,7 +5,7 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/vAI/api/*"]
+    "run_worker_first": ["/api/*", "/vAI/api/*"]
   },
   "ai": {
     "binding": "AI"

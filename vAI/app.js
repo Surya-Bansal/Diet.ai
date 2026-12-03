@@ -40,6 +40,7 @@ let thinkError = "";
 let supplementChecks = null;
 let lookup = { q: "", saved: [], found: [], status: "", form: null };
 let editingId = "";
+let menuCategory = null;
 let editingMeal = "";
 let logFrom = "";
 let logTo = "";
@@ -299,7 +300,7 @@ function supplementEditor() {
 }
 
 function robotMark(cls) {
-  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="1.35" r="1.15" fill="currentColor"></circle><path d="M12 2.5V4.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path><rect x="3.4" y="4.9" width="17.2" height="15.4" rx="4" fill="none" stroke="currentColor" stroke-width="1.7"></rect><path d="M12 7.1v5.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path><path d="M9.2 8.2a2.2 2.2 0 0 0-1.8 2.3c0 1.2.9 1.9 1.9 1.9M14.8 8.2a2.2 2.2 0 0 1 1.8 2.3c0 1.2-.9 1.9-1.9 1.9" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"></path><path d="M9.4 8.1c.3-1.2 1.4-1.8 2.6-1.4M14.6 8.1c-.3-1.2-1.4-1.8-2.6-1.4" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"></path><circle cx="9" cy="15.7" r="1.2" fill="currentColor"></circle><circle cx="15" cy="15.7" r="1.2" fill="currentColor"></circle></svg>`;
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="2.15" r="1.7" fill="#F0A04B"/><rect x="11.15" y="3.3" width="1.7" height="2" rx="0.7" fill="#A8B8C4"/><rect x="0.9" y="10.3" width="2.7" height="4.8" rx="1.2" fill="#7DB87A"/><rect x="20.4" y="10.3" width="2.7" height="4.8" rx="1.2" fill="#7DB87A"/><rect x="3.5" y="5.3" width="17" height="15.6" rx="4.6" fill="#FFF6E8" stroke="#6E7C8A" stroke-width="1.35"/><path fill="#FF6B93" d="M8 9.7c.1-1.7 1.6-2.8 3-2.2.4-1.2 1.8-1.6 2.8-.6 1.1-.8 2.6-.3 3.1 1.1 1 .2 1.7 1.2 1.6 2.1-.1.8-.7 1.3-1.3 1.6.1.8-.4 1.5-1.1 1.8-.9.4-1.8.1-2.3-.5-.6.6-1.5.8-2.3.4-.9-.3-1.3-1.1-1.2-1.9-.7-.3-1.2-.9-1.3-1.6z"/><path d="M12 7.5v4.3" stroke="#E04670" stroke-width="0.9" stroke-linecap="round"/><circle cx="9.1" cy="15.7" r="1.5" fill="#1E2824"/><circle cx="14.9" cy="15.7" r="1.5" fill="#1E2824"/><circle cx="9.5" cy="15.25" r="0.42" fill="#fff"/><circle cx="15.3" cy="15.25" r="0.42" fill="#fff"/></svg>`;
 }
 
 function icon(name) {
@@ -1213,25 +1214,65 @@ function confirmForm(heading = "Confirm this serving", buttonId = "save-food", b
     </div>`;
 }
 
+function categoryLabel(name) {
+  return name || "Other";
+}
+
+function foodRow(food) {
+  return `<button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}</span></button>`;
+}
+
 function foodsView() {
   const q = (draft.foodFilter || "").toLowerCase();
   const mine = currentFoods();
-  const list = mine
-    .filter((f) => !q || f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  if (menuCategory !== null && !mine.some((food) => food.category === menuCategory)) menuCategory = null;
   const note = listForPerson(person) === "nonu"
     ? `${mine.length} foods. This list is Nonu's. Surya and Sahi do not see it.`
     : `${mine.length} foods. Shared by Surya and Sahi. Nonu has her own list.`;
-  const rows = list.slice(0, 40).map((f) => `
-      <button type="button" class="dayrow" data-edit="${esc(f.id)}"><b>${esc(f.name)}</b><span>${esc(f.category)} · ${esc(f.servingLabel)} · ${kcal(f.kcal)} kcal${f.approx ? " · approximate" : ""}</span></button>
+  const search = `<div class="field"><input class="textin" id="food-filter" placeholder="Search" value="${esc(draft.foodFilter || "")}"></div>`;
+  const editor = editingId ? editFoodCard() : "";
+  if (q && menuCategory === null) {
+    const list = mine
+      .filter((food) => food.name.toLowerCase().includes(q) || food.category.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const rows = list.slice(0, 40).map((food) => `
+      <button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.category)} · ${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}</span></button>
     `).join("");
+    return `
+      <h1>Menu</h1>
+      <p class="sub">${esc(note)}</p>
+      <button class="btn" type="button" data-nav="search">New food</button>
+      ${search}
+      <div class="card">${rows || `<p class="hint">No foods match.</p>`}${list.length > 40 ? `<p class="hint">Showing 40. Search to narrow.</p>` : ""}</div>
+      ${editor}`;
+  }
+  if (menuCategory === null) {
+    const blocks = categories().map((name) => {
+      const count = mine.filter((food) => food.category === name).length;
+      const word = count === 1 ? "food" : "foods";
+      return `<button type="button" class="cat-block" data-open-cat="${esc(name)}"><b>${esc(categoryLabel(name))}</b><span>${count} ${word}</span></button>`;
+    }).join("");
+    return `
+      <h1>Menu</h1>
+      <p class="sub">${esc(note)}</p>
+      <button class="btn" type="button" data-nav="search">New food</button>
+      ${search}
+      <div class="cat-grid">${blocks || `<p class="hint">No foods yet. Use New food.</p>`}</div>
+      ${editor}`;
+  }
+  const list = mine
+    .filter((food) => food.category === menuCategory)
+    .filter((food) => !q || food.name.toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const rows = list.map(foodRow).join("");
   return `
-    <h1>Menu</h1>
-    <p class="sub">${esc(note)}</p>
+    <button type="button" class="back" id="cat-back">All categories</button>
+    <h1>${esc(categoryLabel(menuCategory))}</h1>
+    <p class="sub">${list.length} ${list.length === 1 ? "food" : "foods"}</p>
     <button class="btn" type="button" data-nav="search">New food</button>
-    <div class="field"><input class="textin" id="food-filter" placeholder="Search" value="${esc(draft.foodFilter || "")}"></div>
-    <div class="card">${rows || `<p class="hint">No foods yet. Use New food.</p>`}${list.length > 40 ? `<p class="hint">Showing 40. Search to narrow.</p>` : ""}</div>
-    ${editingId ? editFoodCard() : ""}`;
+    ${search}
+    <div class="card">${rows || `<p class="hint">No foods match.</p>`}</div>
+    ${editor}`;
 }
 
 function editFoodCard() {
@@ -2079,6 +2120,23 @@ function onClick(e) {
   if (mealEdit) { beginEditMeal(mealEdit.dataset.mealEdit); return; }
   const jump = e.target.closest("[data-date]");
   if (jump) { date = jump.dataset.date; view = "today"; render(); return; }
+  const openCat = e.target.closest("[data-open-cat]");
+  if (openCat) {
+    menuCategory = openCat.dataset.openCat;
+    editingId = "";
+    lookup.form = null;
+    skipCapture = true;
+    render();
+    return;
+  }
+  if (e.target.id === "cat-back") {
+    menuCategory = null;
+    editingId = "";
+    lookup.form = null;
+    skipCapture = true;
+    render();
+    return;
+  }
   const edit = e.target.closest("[data-edit]");
   if (edit) {
     skipCapture = true;
