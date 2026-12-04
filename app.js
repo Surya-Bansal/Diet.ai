@@ -1288,9 +1288,11 @@ function searchView() {
       </button>`).join("")}
     ${form}
     <h2>Or read a label</h2>
-    <p class="hint">A photo of the nutrition facts fills the form for the printed serving. Check the numbers before saving.</p>
+    <p class="hint">Take a photo or choose one you already saved. Check the numbers before saving.</p>
     <input id="label-photo" type="file" accept="image/*" capture="environment" hidden>
-    <button class="btn secondary" type="button" id="read-label" ${labelReading ? "disabled" : ""}>${labelReading ? "Reading the label…" : "Read a label"}</button>
+    <input id="label-file" type="file" accept="image/*" hidden>
+    <button class="btn secondary" type="button" id="read-label" ${labelReading ? "disabled" : ""}>${labelReading ? "Reading the label…" : "Take a photo"}</button>
+    <button class="btn secondary" type="button" id="read-label-file" ${labelReading ? "disabled" : ""}>${labelReading ? "Reading the label…" : "Choose a saved photo"}</button>
     <h2>Or type a label</h2>
     <button class="btn" type="button" id="blank-food" style="background:#2a312b;color:var(--text)">Enter numbers myself</button>`;
 }
@@ -2201,8 +2203,11 @@ function onClick(e) {
     render();
     return;
   }
-  if (e.target.id === "read-label") {
-    if (!labelReading) document.getElementById("label-photo")?.click();
+  if (e.target.id === "read-label" || e.target.id === "read-label-file") {
+    if (!labelReading) {
+      const inputId = e.target.id === "read-label-file" ? "label-file" : "label-photo";
+      document.getElementById(inputId)?.click();
+    }
     return;
   }
   if (e.target.id === "search-go") {
@@ -2273,7 +2278,7 @@ function onClick(e) {
 }
 
 function onChange(e) {
-  if (e.target.id === "label-photo") {
+  if (e.target.id === "label-photo" || e.target.id === "label-file") {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (file) readLabelPhoto(file);
