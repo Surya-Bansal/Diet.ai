@@ -33,6 +33,7 @@ let plate = [];
 let plateLine = "";
 let plateNote = "";
 let plateReading = false;
+let labelReading = false;
 let thinkLines = [];
 let thinkKey = "";
 let thinkBusy = false;
@@ -40,6 +41,7 @@ let thinkError = "";
 let supplementChecks = null;
 let lookup = { q: "", saved: [], found: [], status: "", form: null };
 let editingId = "";
+let menuCategory = null;
 let editingMeal = "";
 let logFrom = "";
 let logTo = "";
@@ -1118,6 +1120,139 @@ function formFromFood(food) {
   };
 }
 
+function formFromLabel(data) {
+  const unit = data.servingUnit === "ml" || data.servingUnit === "count" ? data.servingUnit : "g";
+  const serving = Number(data.serving) > 0 ? Number(data.serving) : 100;
+  const blank = (value) => value == null || value === "" ? "" : String(value);
+  const micros = blankMicros();
+  let any = false;
+  for (const [key] of [...VITAMINS, ...MINERALS]) {
+    const value = data.micros?.[key];
+    if (value == null || value === "") continue;
+    micros[key] = value;
+    any = true;
+  }
+  const sizeWord = unit === "count" ? "count" : unit;
+  const source = data.servingKnown
+    ? `Read from a label photo, per ${trimNum(serving)} ${sizeWord}. Confirm before saving.`
+    : "Read from a label photo. The serving size was unclear. Confirm before saving.";
+  return {
+    name: data.name || lookup.q || "",
+    category: "",
+    newCategory: false,
+    newCategoryName: "",
+    kcal: blank(data.kcal),
+    protein: blank(data.protein),
+    fat: blank(data.fat),
+    sat: blank(data.sat),
+    carb: blank(data.carb),
+    sugar: blank(data.sugar),
+    fiber: blank(data.fiber),
+    cholesterol: blank(data.cholesterol),
+    source,
+    serving: String(serving),
+    servingUnit: unit,
+    numberBasis: serving,
+    micros,
+    showMicros: any,
+  };
+}
+
+function labelHasNumbers(data) {
+  const keys = ["kcal", "protein", "fat", "sat", "carb", "sugar", "fiber", "cholesterol"];
+  if (keys.some((key) => data?.[key] != null && data[key] !== "")) return true;
+  return Object.values(data?.micros || {}).some((value) => value != null && value !== "");
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("The photo could not be prepared."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function shrinkLabelPhoto(file, max = 1600, quality = 0.8) {
+  let width = 0;
+  let height = 0;
+  let draw = null;
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    width = bitmap.width;
+    height = bitmap.height;
+    draw = (ctx, w, h) => {
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      bitmap.close();
+    };
+  } else {
+    const img = await new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const el = new Image();
+      el.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(el);
+      };
+      el.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("That file is not a photo."));
+      };
+      el.src = url;
+    });
+    width = img.naturalWidth || img.width;
+    height = img.naturalHeight || img.height;
+    draw = (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h);
+  }
+  const scale = Math.min(1, max / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  draw(canvas.getContext("2d"), canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+  if (!blob) throw new Error("The photo could not be prepared.");
+  return blobToDataUrl(blob);
+}
+
+async function readLabelPhoto(file) {
+  if (!file || labelReading) return;
+  labelReading = true;
+  lookup.status = "Reading the label…";
+  skipCapture = true;
+  render();
+  try {
+    let image = await shrinkLabelPhoto(file);
+    if (image.length > 2000000) image = await shrinkLabelPhoto(file, 1280, 0.65);
+    if (image.length > 2000000) {
+      if (view === "search") lookup.status = "That photo is too large. Move closer and try again.";
+      return;
+    }
+    const response = await fetch("/api/label", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ image }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (view !== "search") return;
+    if (!response.ok) {
+      lookup.status = [data.error || "The label reader did not answer.", data.detail].filter(Boolean).join(" ");
+      return;
+    }
+    if (!labelHasNumbers(data)) {
+      lookup.status = "No amounts were read. Take a closer, straight photo of the nutrition facts.";
+      return;
+    }
+    lookup.form = formFromLabel(data);
+    lookup.status = "Check the numbers, then save.";
+    scrollTarget = "food-editor";
+  } catch (err) {
+    if (view === "search") lookup.status = err?.message || "The label reader did not answer.";
+  } finally {
+    labelReading = false;
+    skipCapture = true;
+    render();
+  }
+}
+
 function formFromSearch(food) {
   const known = categories().includes(food.category);
   return {
@@ -1150,8 +1285,9 @@ function searchView() {
   return `
     <button class="back" type="button" id="search-back">Back</button>
     <h1>New food</h1>
-    <p class="sub">Search fills published averages for 100 g. Change the serving size and the numbers update for that serving.</p>
-    <div class="field"><label class="label" for="q">Name</label><input class="textin" id="q" value="${esc(lookup.q)}" placeholder="chayote dal sambhar" autocomplete="off"></div>
+    <p class="sub">Type the full name, then tap Search. A match fills published averages for 100 g. Change the serving size and the numbers update for that serving.</p>
+    <div class="field"><label class="label" for="q">Name</label><input class="textin" id="q" value="${esc(lookup.q)}" placeholder="chayote dal sambhar" autocomplete="off" enterkeyhint="search"></div>
+    <button class="btn secondary" type="button" id="search-go">Search</button>
     <p class="hint">${esc(lookup.status)}</p>
     ${results.map((r, i) => `
       <button type="button" class="result" data-pick="${i}" data-kind="${r.kind}">
@@ -1159,6 +1295,10 @@ function searchView() {
         <span>${r.kind === "saved" ? "Already in the list" : esc(r.food.source)} · ${kcal(r.food.kcal)} kcal / 100 g</span>
       </button>`).join("")}
     ${form}
+    <h2>Or read a label</h2>
+    <p class="hint">A photo of the nutrition facts fills the form for the printed serving. Check the numbers before saving.</p>
+    <input id="label-photo" type="file" accept="image/*" capture="environment" hidden>
+    <button class="btn secondary" type="button" id="read-label" ${labelReading ? "disabled" : ""}>${labelReading ? "Reading the label…" : "Read a label"}</button>
     <h2>Or type a label</h2>
     <button class="btn" type="button" id="blank-food" style="background:#2a312b;color:var(--text)">Enter numbers myself</button>`;
 }
@@ -1213,25 +1353,65 @@ function confirmForm(heading = "Confirm this serving", buttonId = "save-food", b
     </div>`;
 }
 
+function categoryLabel(name) {
+  return name || "Other";
+}
+
+function foodRow(food) {
+  return `<button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}</span></button>`;
+}
+
 function foodsView() {
   const q = (draft.foodFilter || "").toLowerCase();
   const mine = currentFoods();
-  const list = mine
-    .filter((f) => !q || f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  if (menuCategory !== null && !mine.some((food) => food.category === menuCategory)) menuCategory = null;
   const note = listForPerson(person) === "nonu"
     ? `${mine.length} foods. This list is Nonu's. Surya and Sahi do not see it.`
     : `${mine.length} foods. Shared by Surya and Sahi. Nonu has her own list.`;
-  const rows = list.slice(0, 40).map((f) => `
-      <button type="button" class="dayrow" data-edit="${esc(f.id)}"><b>${esc(f.name)}</b><span>${esc(f.category)} · ${esc(f.servingLabel)} · ${kcal(f.kcal)} kcal${f.approx ? " · approximate" : ""}</span></button>
+  const search = `<div class="field"><input class="textin" id="food-filter" placeholder="Search" value="${esc(draft.foodFilter || "")}"></div>`;
+  const editor = editingId ? editFoodCard() : "";
+  if (q && menuCategory === null) {
+    const list = mine
+      .filter((food) => food.name.toLowerCase().includes(q) || food.category.toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const rows = list.slice(0, 40).map((food) => `
+      <button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.category)} · ${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}</span></button>
     `).join("");
+    return `
+      <h1>Menu</h1>
+      <p class="sub">${esc(note)}</p>
+      <button class="btn" type="button" data-nav="search">New food</button>
+      ${search}
+      <div class="card">${rows || `<p class="hint">No foods match.</p>`}${list.length > 40 ? `<p class="hint">Showing 40. Search to narrow.</p>` : ""}</div>
+      ${editor}`;
+  }
+  if (menuCategory === null) {
+    const blocks = categories().map((name) => {
+      const count = mine.filter((food) => food.category === name).length;
+      const word = count === 1 ? "food" : "foods";
+      return `<button type="button" class="cat-block" data-open-cat="${esc(name)}"><b>${esc(categoryLabel(name))}</b><span>${count} ${word}</span></button>`;
+    }).join("");
+    return `
+      <h1>Menu</h1>
+      <p class="sub">${esc(note)}</p>
+      <button class="btn" type="button" data-nav="search">New food</button>
+      ${search}
+      <div class="cat-grid">${blocks || `<p class="hint">No foods yet. Use New food.</p>`}</div>
+      ${editor}`;
+  }
+  const list = mine
+    .filter((food) => food.category === menuCategory)
+    .filter((food) => !q || food.name.toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const rows = list.map(foodRow).join("");
   return `
-    <h1>Menu</h1>
-    <p class="sub">${esc(note)}</p>
+    <button type="button" class="back" id="cat-back">All categories</button>
+    <h1>${esc(categoryLabel(menuCategory))}</h1>
+    <p class="sub">${list.length} ${list.length === 1 ? "food" : "foods"}</p>
     <button class="btn" type="button" data-nav="search">New food</button>
-    <div class="field"><input class="textin" id="food-filter" placeholder="Search" value="${esc(draft.foodFilter || "")}"></div>
-    <div class="card">${rows || `<p class="hint">No foods yet. Use New food.</p>`}${list.length > 40 ? `<p class="hint">Showing 40. Search to narrow.</p>` : ""}</div>
-    ${editingId ? editFoodCard() : ""}`;
+    ${search}
+    <div class="card">${rows || `<p class="hint">No foods match.</p>`}</div>
+    ${editor}`;
 }
 
 function editFoodCard() {
@@ -1911,7 +2091,6 @@ function downloadLog(from, to) {
   download(filename, lines.join("\n"), "text/csv");
 }
 
-let searchTimer = 0;
 async function runSearch(q) {
   lookup.q = q;
   lookup.saved = searchSaved(currentFoods(), q);
@@ -2079,6 +2258,23 @@ function onClick(e) {
   if (mealEdit) { beginEditMeal(mealEdit.dataset.mealEdit); return; }
   const jump = e.target.closest("[data-date]");
   if (jump) { date = jump.dataset.date; view = "today"; render(); return; }
+  const openCat = e.target.closest("[data-open-cat]");
+  if (openCat) {
+    menuCategory = openCat.dataset.openCat;
+    editingId = "";
+    lookup.form = null;
+    skipCapture = true;
+    render();
+    return;
+  }
+  if (e.target.id === "cat-back") {
+    menuCategory = null;
+    editingId = "";
+    lookup.form = null;
+    skipCapture = true;
+    render();
+    return;
+  }
   const edit = e.target.closest("[data-edit]");
   if (edit) {
     skipCapture = true;
@@ -2108,6 +2304,15 @@ function onClick(e) {
     lookup.form = formFromSearch(food);
     scrollTarget = "food-editor";
     render();
+    return;
+  }
+  if (e.target.id === "read-label") {
+    if (!labelReading) document.getElementById("label-photo")?.click();
+    return;
+  }
+  if (e.target.id === "search-go") {
+    const box = document.getElementById("q");
+    runSearch(box ? box.value : lookup.q);
     return;
   }
   if (e.target.id === "search-back") {
@@ -2173,6 +2378,12 @@ function onClick(e) {
 }
 
 function onChange(e) {
+  if (e.target.id === "label-photo") {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (file) readLabelPhoto(file);
+    return;
+  }
   if (e.target.id === "person") {
     person = e.target.value;
     localStorage.setItem("diet-log-person", person);
@@ -2392,9 +2603,7 @@ function onInput(e) {
     return;
   }
   if (e.target.id === "q") {
-    clearTimeout(searchTimer);
-    const q = e.target.value;
-    searchTimer = setTimeout(() => runSearch(q), 350);
+    lookup.q = e.target.value;
   }
 }
 
@@ -2572,6 +2781,11 @@ if (params.has("selftest")) {
   });
   document.addEventListener("keydown", (e) => {
     if (onSliceKey(e)) return;
+    if (e.key === "Enter" && e.target?.id === "q") {
+      e.preventDefault();
+      runSearch(e.target.value);
+      return;
+    }
     if (e.key === "Escape" && chartOpen) {
       chartOpen = false;
       sliceDrag = "";

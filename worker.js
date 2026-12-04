@@ -508,7 +508,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/plate" || url.pathname === "/vAI/api/plate") return readPlate(request, env);
     if (url.pathname === "/api/think" || url.pathname === "/vAI/api/think") return readThink(request, env);
-    if (url.pathname === "/vAI/api/label") return readLabel(request, env);
+    if (url.pathname === "/api/label" || url.pathname === "/vAI/api/label") return readLabel(request, env);
     return env.ASSETS.fetch(request);
   },
 };
