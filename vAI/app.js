@@ -1164,7 +1164,7 @@ function labelHasNumbers(data) {
   return Object.values(data?.micros || {}).some((value) => value != null && value !== "");
 }
 
-function shrinkLabelPhoto(file, max = 1280, quality = 0.72) {
+function shrinkLabelPhoto(file, max = 1600, quality = 0.8) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -1202,8 +1202,8 @@ async function readLabelPhoto(file) {
   render();
   try {
     let image = await shrinkLabelPhoto(file);
-    if (image.length > 1400000) image = await shrinkLabelPhoto(file, 960, 0.55);
-    if (image.length > 1400000) {
+    if (image.length > 2000000) image = await shrinkLabelPhoto(file, 1280, 0.65);
+    if (image.length > 2000000) {
       if (view === "search") lookup.status = "That photo is too large. Move closer and try again.";
       return;
     }
@@ -1219,7 +1219,7 @@ async function readLabelPhoto(file) {
       return;
     }
     if (!labelHasNumbers(data)) {
-      lookup.status = "The label photo did not yield numbers. Enter them yourself.";
+      lookup.status = "No amounts were read. Take a closer, straight photo of the nutrition facts.";
       return;
     }
     lookup.form = formFromLabel(data);

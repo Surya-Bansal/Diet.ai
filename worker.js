@@ -1,5 +1,5 @@
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const VISION = "@cf/meta/llama-3.2-11b-vision-instruct";
+const LABEL_MODEL = "@cf/cloudflare/clairic-flash";
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -382,38 +382,97 @@ export function sanitizeLabel(raw) {
 function labelImage(raw) {
   const image = String(raw || "").trim().replace(/\s+/g, "");
   if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[a-z0-9+/=]+$/i.test(image)) return { error: "Use a photo of the label." };
-  if (image.length > 1400000) return { error: "That photo is too large. Move closer and try again." };
+  if (image.length > 2000000) return { error: "That photo is too large. Move closer and try again." };
   return { image };
 }
 
-async function runVision(env, image) {
-  const input = {
-    messages: [
-      {
-        role: "system",
-        content: "Read a nutrition facts label. Reply with JSON only. Use the printed amount for one serving, never the % Daily Value. Use null when a nutrient is missing, unreadable, or shown only as % Daily Value. Do not calculate or guess. Vitamin D printed in IU converts as 40 IU = 1 mcg. Any other vitamin printed only in IU stays null. Serving unit is g, ml, or count. Prefer a printed gram or ml weight over a cup or spoon. Cholesterol is mg. Protein, fat, saturated fat, carbohydrate, sugar, and fiber are grams. Calories are the printed calories. Micro keys are vit_a mcg, vit_b1 mg, vit_b2 mg, vit_b3 mg, vit_b4 mg, vit_b5 mg, vit_b6 mg, vit_b7 mcg, vit_b9 mcg, vit_b12 mcg, vit_c mg, vit_d mcg, vit_e mg, vit_k mcg, min_na mg, min_k mg, min_ca mg, min_fe mg, min_zn mg, min_i mcg, min_mg mg, min_mn mg, min_cr mcg, min_cu mg, min_mo mcg, min_p mg, min_se mcg.",
-      },
-      {
-        role: "user",
-        content: "Read this label. Shape: {\"name\":\"\",\"serving\":{\"amount\":30,\"unit\":\"g\"},\"kcal\":null,\"protein\":null,\"fat\":null,\"sat\":null,\"carb\":null,\"sugar\":null,\"fiber\":null,\"cholesterol\":null,\"micros\":{}}",
-      },
-    ],
-    image,
-    max_tokens: 900,
-    temperature: 0,
+const LABEL_AMOUNT = "Printed amount for one serving. Use the amount column, not the % Daily Value. Null when that amount is not printed.";
+
+function labelNumberField(unit, instructions) {
+  return {
+    type: "number",
+    unit,
+    decimals: 1,
+    minimum: 0,
+    instructions: instructions || LABEL_AMOUNT,
   };
-  try {
-    return await env.AI.run(VISION, input);
-  } catch (err) {
-    const message = String(err && err.message || err || "");
-    if (!/agree|license|acceptable use/i.test(message)) throw err;
-    await env.AI.run(VISION, { prompt: "agree" });
-    return await env.AI.run(VISION, input);
+}
+
+function labelFields() {
+  const fields = {
+    serving_g: labelNumberField("g", "Gram weight of one serving. If a cup and a gram weight are both printed, use the grams. Null when no gram weight is printed."),
+    serving_ml: labelNumberField("ml", "Millilitre amount of one serving. Null when no ml amount is printed."),
+    serving_count: labelNumberField("count", "Number of tablets, capsules, or pieces in one serving. Null when the serving is a weight."),
+    kcal: labelNumberField("kcal", "Printed calories for one serving. Null when calories are not printed."),
+    protein: labelNumberField("g"),
+    fat: labelNumberField("g", `${LABEL_AMOUNT} Total fat.`),
+    sat: labelNumberField("g", `${LABEL_AMOUNT} Saturated fat.`),
+    carb: labelNumberField("g", `${LABEL_AMOUNT} Total carbohydrate.`),
+    sugar: labelNumberField("g"),
+    fiber: labelNumberField("g"),
+    cholesterol: labelNumberField("mg"),
+    vit_d_iu: labelNumberField("IU", "Printed vitamin D in IU. Null when vitamin D is printed in mcg or is absent."),
+  };
+  const units = {
+    vit_a: "mcg", vit_b1: "mg", vit_b2: "mg", vit_b3: "mg", vit_b4: "mg", vit_b5: "mg",
+    vit_b6: "mg", vit_b7: "mcg", vit_b9: "mcg", vit_b12: "mcg", vit_c: "mg", vit_d: "mcg",
+    vit_e: "mg", vit_k: "mcg", min_na: "mg", min_k: "mg", min_ca: "mg", min_fe: "mg",
+    min_zn: "mg", min_i: "mcg", min_mg: "mg", min_mn: "mg", min_cr: "mcg", min_cu: "mg",
+    min_mo: "mcg", min_p: "mg", min_se: "mcg",
+  };
+  for (const [key, unit] of Object.entries(units)) fields[key] = labelNumberField(unit);
+  return fields;
+}
+
+function clairicAnswers(result) {
+  if (result?.answers) return result.answers;
+  if (result?.result?.answers) return result.result.answers;
+  if (result?.response?.answers) return result.response.answers;
+  return null;
+}
+
+function clairicValue(answer) {
+  if (!answer || answer.value == null || answer.valid === false || answer.failure_reason) return null;
+  if (typeof answer.p_null === "number" && answer.p_null >= 0.5) return null;
+  if (answer.source === "readout") return null;
+  return answer.value;
+}
+
+export function labelFromClairic(result) {
+  const answers = clairicAnswers(result) || {};
+  const take = (key) => clairicValue(answers[key]);
+  const grams = take("serving_g");
+  const ml = take("serving_ml");
+  const count = take("serving_count");
+  const serving = grams != null ? { amount: grams, unit: "g" }
+    : ml != null ? { amount: ml, unit: "ml" }
+    : count != null ? { amount: count, unit: "count" }
+    : {};
+  const micros = {};
+  for (const key of Object.keys(LABEL_MICROS)) {
+    const value = take(key);
+    if (value != null) micros[key] = value;
   }
+  if (micros.vit_d == null) {
+    const iu = take("vit_d_iu");
+    if (iu != null) micros.vit_d = { value: iu, unit: "IU" };
+  }
+  return sanitizeLabel({
+    serving,
+    kcal: take("kcal"),
+    protein: take("protein"),
+    fat: take("fat"),
+    sat: take("sat"),
+    carb: take("carb"),
+    sugar: take("sugar"),
+    fiber: take("fiber"),
+    cholesterol: take("cholesterol"),
+    micros,
+  });
 }
 
 async function readLabel(request, env) {
-  if (request.method === "GET") return json({ ok: true, model: VISION, connected: Boolean(env.AI) });
+  if (request.method === "GET") return json({ ok: true, model: LABEL_MODEL, connected: Boolean(env.AI) });
   if (request.method !== "POST") return json({ error: "Use POST." }, 405);
   let body;
   try {
@@ -426,18 +485,19 @@ async function readLabel(request, env) {
   if (!env.AI) return json({ error: "The label reader is not connected." }, 500);
   let result;
   try {
-    result = await runVision(env, photo.image);
+    result = await env.AI.run(LABEL_MODEL, {
+      model: "clairic-flash",
+      state: "Nutrition facts label. Read the printed amount for one serving.",
+      images: [photo.image],
+      fields: labelFields(),
+    });
   } catch (err) {
     return json({ error: "The label reader did not answer.", detail: String(err && err.message || err || "").slice(0, 180) }, 502);
   }
-  const responseText = typeof result?.response === "string"
-    ? result.response
-    : JSON.stringify(result?.response ?? result ?? "");
-  const parsed = result?.response && typeof result.response === "object"
-    ? result.response
-    : readJson(responseText);
-  if (!parsed) return json({ error: "The label photo did not yield numbers." }, 502);
-  return json(sanitizeLabel(parsed));
+  if (!clairicAnswers(result)) {
+    return json({ error: "The label reader did not answer.", detail: "No amounts came back." }, 502);
+  }
+  return json(labelFromClairic(result));
 }
 
 export default {
