@@ -1338,7 +1338,8 @@ function confirmForm(heading = "Confirm this serving", buttonId = "save-food", b
           </select>
         </div>
       </div>
-      <p class="hint">The numbers below are for this serving. Changing the serving size updates them.</p>
+      <p class="hint">These numbers match this serving. Change the size, then tap Scale.</p>
+      <button class="btn secondary" type="button" id="scale-serving">Scale</button>
       <div class="pair">
         <div class="field"><label class="label">Calories</label><input class="mini" id="nf-kcal" inputmode="decimal" value="${esc(f.kcal)}"></div>
         <div class="field"><label class="label">Protein</label><input class="mini" id="nf-protein" inputmode="decimal" value="${esc(f.protein)}"></div>
@@ -1471,8 +1472,10 @@ function captureFoodForm() {
   const picked = document.getElementById("nf-cat")?.value ?? "";
   const typed = document.getElementById("nf-cat-new")?.value ?? "";
   const newCategory = picked === "__new__";
+  const basisUnit = lookup.form.basisUnit || lookup.form.servingUnit || "g";
   lookup.form = {
     ...lookup.form,
+    basisUnit,
     name: name.value,
     category: newCategory ? "" : picked,
     newCategory,
@@ -1642,8 +1645,10 @@ function applyServingResize() {
   const next = Number(form.serving);
   const prev = Number(form.numberBasis);
   const unit = form.servingUnit || "g";
-  if (unit === "count" || !(next > 0) || !(prev > 0) || Math.abs(next - prev) < 0.001) {
+  const basisUnit = form.basisUnit || unit;
+  if (unit !== basisUnit || !(next > 0) || !(prev > 0) || Math.abs(next - prev) < 0.001) {
     if (next > 0) form.numberBasis = next;
+    form.basisUnit = unit;
     return;
   }
   const factor = next / prev;
@@ -1654,10 +1659,12 @@ function applyServingResize() {
     form.micros = Object.fromEntries(Object.entries(form.micros).map(([key, value]) => [key, scaleFormValue(value, factor)]));
   }
   form.numberBasis = next;
+  form.basisUnit = unit;
   form.serving = String(next);
+  const sizeWord = unit === "count" ? "count" : unit;
   form.source = String(form.source || "").replace(
-    /per\s+[\d.]+\s*(g|ml)\b/i,
-    `per ${trimNum(next)} ${unit === "ml" ? "ml" : "g"}`,
+    /per\s+[\d.]+\s*(g|ml|count)\b/i,
+    `per ${trimNum(next)} ${sizeWord}`,
   );
 }
 
@@ -2308,6 +2315,12 @@ function onClick(e) {
     render();
     return;
   }
+  if (e.target.id === "scale-serving") {
+    applyServingResize();
+    skipCapture = true;
+    render();
+    return;
+  }
   if (e.target.id === "read-label" || e.target.id === "read-label-file") {
     if (!labelReading) {
       const inputId = e.target.id === "read-label-file" ? "label-file" : "label-photo";
@@ -2417,12 +2430,6 @@ function onChange(e) {
     return;
   }
   if (e.target.id === "date") { date = e.target.value || todayISO(); supplementChecks = null; render(); return; }
-  if (e.target.id === "nf-serving") {
-    applyServingResize();
-    skipCapture = true;
-    render();
-    return;
-  }
   if (e.target.dataset.suppCount) {
     const foodId = e.target.dataset.suppCount;
     const count = Math.max(1, Math.round(Number(e.target.value) || 1));
