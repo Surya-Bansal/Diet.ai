@@ -399,29 +399,28 @@ function labelNumberField(unit, instructions) {
 }
 
 function labelFields() {
-  const fields = {
-    serving_g: labelNumberField("g", "Gram weight of one serving. If a cup and a gram weight are both printed, use the grams. Null when no gram weight is printed."),
-    serving_ml: labelNumberField("ml", "Millilitre amount of one serving. Null when no ml amount is printed."),
-    serving_count: labelNumberField("count", "Number of tablets, capsules, or pieces in one serving. Null when the serving is a weight."),
-    kcal: labelNumberField("kcal", "Printed calories for one serving. Null when calories are not printed."),
-    protein: labelNumberField("g"),
-    fat: labelNumberField("g", `${LABEL_AMOUNT} Total fat.`),
-    sat: labelNumberField("g", `${LABEL_AMOUNT} Saturated fat.`),
-    carb: labelNumberField("g", `${LABEL_AMOUNT} Total carbohydrate.`),
-    sugar: labelNumberField("g"),
-    fiber: labelNumberField("g"),
-    cholesterol: labelNumberField("mg"),
-    vit_d_iu: labelNumberField("IU", "Printed vitamin D in IU. Null when vitamin D is printed in mcg or is absent."),
+  return {
+    serving_g: labelNumberField("g", "Gram weight in parentheses for one serving, such as 50 in '1/2 cup (50 g)'. Null when no gram weight is printed."),
+    serving_ml: labelNumberField("ml", "Millilitres of one serving. Null when no ml amount is printed."),
+    serving_count: labelNumberField("count", "Tablets, capsules, or pieces in one serving. Null when the serving is a weight."),
+    kcal: labelNumberField("kcal", "The calorie number on the Calories line. Not a percent."),
+    fat: labelNumberField("g", "Grams on the Fat line. Not saturated fat and not the percent."),
+    sat: labelNumberField("g", "Grams on the Saturated line only. Not trans fat and not the percent."),
+    trans: labelNumberField("g", "Grams on the Trans line. Use 0 when the label prints 0. Null when trans fat is not printed."),
+    carb: labelNumberField("g", "Grams on the Carbohydrate line. Not fibre and not sugar."),
+    fiber: labelNumberField("g", "Grams on the Fibre or Fiber line. Not the percent."),
+    sugar: labelNumberField("g", "Grams on the Sugars line. Not the percent."),
+    protein: labelNumberField("g", "Grams on the Protein line."),
+    cholesterol: labelNumberField("mg", "Milligrams on the Cholesterol line. Use 0 when the label prints 0."),
+    min_na: labelNumberField("mg", "Milligrams on the Sodium line. Not the percent column."),
+    min_k: labelNumberField("mg", "Milligrams on the Potassium line. Not the percent column and not the sodium number."),
+    min_ca: labelNumberField("mg", "Milligrams on the Calcium line. Not the percent column."),
+    min_fe: labelNumberField("mg", "Milligrams on the Iron line. Not the percent column."),
+    vit_a: labelNumberField("mcg", "Micrograms of vitamin A printed as an amount. Null when only a percent is printed."),
+    vit_c: labelNumberField("mg", "Milligrams of vitamin C printed as an amount. Null when only a percent is printed."),
+    vit_d: labelNumberField("mcg", "Micrograms of vitamin D. Null when vitamin D is printed only in IU or only as a percent."),
+    vit_d_iu: labelNumberField("IU", "Vitamin D printed in IU. Null when it is printed in mcg or is absent."),
   };
-  const units = {
-    vit_a: "mcg", vit_b1: "mg", vit_b2: "mg", vit_b3: "mg", vit_b4: "mg", vit_b5: "mg",
-    vit_b6: "mg", vit_b7: "mcg", vit_b9: "mcg", vit_b12: "mcg", vit_c: "mg", vit_d: "mcg",
-    vit_e: "mg", vit_k: "mcg", min_na: "mg", min_k: "mg", min_ca: "mg", min_fe: "mg",
-    min_zn: "mg", min_i: "mcg", min_mg: "mg", min_mn: "mg", min_cr: "mcg", min_cu: "mg",
-    min_mo: "mcg", min_p: "mg", min_se: "mcg",
-  };
-  for (const [key, unit] of Object.entries(units)) fields[key] = labelNumberField(unit);
-  return fields;
 }
 
 function clairicAnswers(result) {
@@ -444,6 +443,10 @@ export function labelFromClairic(result) {
   const grams = take("serving_g");
   const ml = take("serving_ml");
   const count = take("serving_count");
+  const trans = take("trans");
+  let sat = take("sat");
+  if (typeof sat === "number" && typeof trans === "number") sat = sat + trans;
+  else if (sat == null && typeof trans === "number") sat = trans;
   const serving = grams != null ? { amount: grams, unit: "g" }
     : ml != null ? { amount: ml, unit: "ml" }
     : count != null ? { amount: count, unit: "count" }
@@ -462,7 +465,7 @@ export function labelFromClairic(result) {
     kcal: take("kcal"),
     protein: take("protein"),
     fat: take("fat"),
-    sat: take("sat"),
+    sat,
     carb: take("carb"),
     sugar: take("sugar"),
     fiber: take("fiber"),

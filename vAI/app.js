@@ -1164,34 +1164,53 @@ function labelHasNumbers(data) {
   return Object.values(data?.micros || {}).some((value) => value != null && value !== "");
 }
 
-function shrinkLabelPhoto(file, max = 1600, quality = 0.8) {
+function blobToDataUrl(blob) {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          reject(new Error("The photo could not be prepared."));
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(new Error("The photo could not be prepared."));
-        reader.readAsDataURL(blob);
-      }, "image/jpeg", quality);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("That file is not a photo."));
-    };
-    img.src = url;
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("The photo could not be prepared."));
+    reader.readAsDataURL(blob);
   });
+}
+
+async function shrinkLabelPhoto(file, max = 1600, quality = 0.8) {
+  let width = 0;
+  let height = 0;
+  let draw = null;
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    width = bitmap.width;
+    height = bitmap.height;
+    draw = (ctx, w, h) => {
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      bitmap.close();
+    };
+  } else {
+    const img = await new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const el = new Image();
+      el.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(el);
+      };
+      el.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("That file is not a photo."));
+      };
+      el.src = url;
+    });
+    width = img.naturalWidth || img.width;
+    height = img.naturalHeight || img.height;
+    draw = (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h);
+  }
+  const scale = Math.min(1, max / Math.max(width, height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  draw(canvas.getContext("2d"), canvas.width, canvas.height);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+  if (!blob) throw new Error("The photo could not be prepared.");
+  return blobToDataUrl(blob);
 }
 
 async function readLabelPhoto(file) {
