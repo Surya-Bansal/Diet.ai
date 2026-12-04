@@ -33,6 +33,7 @@ let plate = [];
 let plateLine = "";
 let plateNote = "";
 let plateReading = false;
+let labelReading = false;
 let thinkLines = [];
 let thinkKey = "";
 let thinkBusy = false;
@@ -1119,6 +1120,120 @@ function formFromFood(food) {
   };
 }
 
+function formFromLabel(data) {
+  const unit = data.servingUnit === "ml" || data.servingUnit === "count" ? data.servingUnit : "g";
+  const serving = Number(data.serving) > 0 ? Number(data.serving) : 100;
+  const blank = (value) => value == null || value === "" ? "" : String(value);
+  const micros = blankMicros();
+  let any = false;
+  for (const [key] of [...VITAMINS, ...MINERALS]) {
+    const value = data.micros?.[key];
+    if (value == null || value === "") continue;
+    micros[key] = value;
+    any = true;
+  }
+  const sizeWord = unit === "count" ? "count" : unit;
+  const source = data.servingKnown
+    ? `Read from a label photo, per ${trimNum(serving)} ${sizeWord}. Confirm before saving.`
+    : "Read from a label photo. The serving size was unclear. Confirm before saving.";
+  return {
+    name: data.name || lookup.q || "",
+    category: "",
+    newCategory: false,
+    newCategoryName: "",
+    kcal: blank(data.kcal),
+    protein: blank(data.protein),
+    fat: blank(data.fat),
+    sat: blank(data.sat),
+    carb: blank(data.carb),
+    sugar: blank(data.sugar),
+    fiber: blank(data.fiber),
+    cholesterol: blank(data.cholesterol),
+    source,
+    serving: String(serving),
+    servingUnit: unit,
+    numberBasis: serving,
+    micros,
+    showMicros: any,
+  };
+}
+
+function labelHasNumbers(data) {
+  const keys = ["kcal", "protein", "fat", "sat", "carb", "sugar", "fiber", "cholesterol"];
+  if (keys.some((key) => data?.[key] != null && data[key] !== "")) return true;
+  return Object.values(data?.micros || {}).some((value) => value != null && value !== "");
+}
+
+function shrinkLabelPhoto(file, max = 1280, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          reject(new Error("The photo could not be prepared."));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("The photo could not be prepared."));
+        reader.readAsDataURL(blob);
+      }, "image/jpeg", quality);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("That file is not a photo."));
+    };
+    img.src = url;
+  });
+}
+
+async function readLabelPhoto(file) {
+  if (!file || labelReading) return;
+  labelReading = true;
+  lookup.status = "Reading the label…";
+  skipCapture = true;
+  render();
+  try {
+    let image = await shrinkLabelPhoto(file);
+    if (image.length > 1400000) image = await shrinkLabelPhoto(file, 960, 0.55);
+    if (image.length > 1400000) {
+      if (view === "search") lookup.status = "That photo is too large. Move closer and try again.";
+      return;
+    }
+    const response = await fetch("/vAI/api/label", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ image }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (view !== "search") return;
+    if (!response.ok) {
+      lookup.status = [data.error || "The label reader did not answer.", data.detail].filter(Boolean).join(" ");
+      return;
+    }
+    if (!labelHasNumbers(data)) {
+      lookup.status = "The label photo did not yield numbers. Enter them yourself.";
+      return;
+    }
+    lookup.form = formFromLabel(data);
+    lookup.status = "Check the numbers, then save.";
+    scrollTarget = "food-editor";
+  } catch (err) {
+    if (view === "search") lookup.status = err?.message || "The label reader did not answer.";
+  } finally {
+    labelReading = false;
+    skipCapture = true;
+    render();
+  }
+}
+
 function formFromSearch(food) {
   const known = categories().includes(food.category);
   return {
@@ -1161,6 +1276,10 @@ function searchView() {
         <span>${r.kind === "saved" ? "Already in the list" : esc(r.food.source)} · ${kcal(r.food.kcal)} kcal / 100 g</span>
       </button>`).join("")}
     ${form}
+    <h2>Or read a label</h2>
+    <p class="hint">A photo of the nutrition facts fills the form for the printed serving. Check the numbers before saving.</p>
+    <input id="label-photo" type="file" accept="image/*" capture="environment" hidden>
+    <button class="btn secondary" type="button" id="read-label" ${labelReading ? "disabled" : ""}>${labelReading ? "Reading the label…" : "Read a label"}</button>
     <h2>Or type a label</h2>
     <button class="btn" type="button" id="blank-food" style="background:#2a312b;color:var(--text)">Enter numbers myself</button>`;
 }
@@ -2168,6 +2287,10 @@ function onClick(e) {
     render();
     return;
   }
+  if (e.target.id === "read-label") {
+    if (!labelReading) document.getElementById("label-photo")?.click();
+    return;
+  }
   if (e.target.id === "search-go") {
     const box = document.getElementById("q");
     runSearch(box ? box.value : lookup.q);
@@ -2236,6 +2359,12 @@ function onClick(e) {
 }
 
 function onChange(e) {
+  if (e.target.id === "label-photo") {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (file) readLabelPhoto(file);
+    return;
+  }
   if (e.target.id === "person") {
     person = e.target.value;
     localStorage.setItem("diet-log-person", person);

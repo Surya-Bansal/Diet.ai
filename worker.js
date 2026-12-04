@@ -1,4 +1,5 @@
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const VISION = "@cf/meta/llama-3.2-11b-vision-instruct";
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -250,11 +251,201 @@ async function readThink(request, env) {
   return json({ lines });
 }
 
+const LABEL_MICROS = {
+  vit_a: { unit: "mcg", max: 100000 },
+  vit_b1: { unit: "mg", max: 5000 },
+  vit_b2: { unit: "mg", max: 5000 },
+  vit_b3: { unit: "mg", max: 5000 },
+  vit_b4: { unit: "mg", max: 5000 },
+  vit_b5: { unit: "mg", max: 5000 },
+  vit_b6: { unit: "mg", max: 5000 },
+  vit_b7: { unit: "mcg", max: 100000 },
+  vit_b9: { unit: "mcg", max: 100000 },
+  vit_b12: { unit: "mcg", max: 100000 },
+  vit_c: { unit: "mg", max: 10000 },
+  vit_d: { unit: "mcg", max: 1000, iuPer: 40 },
+  vit_e: { unit: "mg", max: 5000 },
+  vit_k: { unit: "mcg", max: 100000 },
+  min_na: { unit: "mg", max: 20000 },
+  min_k: { unit: "mg", max: 20000 },
+  min_ca: { unit: "mg", max: 20000 },
+  min_fe: { unit: "mg", max: 5000 },
+  min_zn: { unit: "mg", max: 5000 },
+  min_i: { unit: "mcg", max: 100000 },
+  min_mg: { unit: "mg", max: 20000 },
+  min_mn: { unit: "mg", max: 5000 },
+  min_cr: { unit: "mcg", max: 100000 },
+  min_cu: { unit: "mg", max: 5000 },
+  min_mo: { unit: "mcg", max: 100000 },
+  min_p: { unit: "mg", max: 20000 },
+  min_se: { unit: "mcg", max: 100000 },
+};
+
+function labelRound(n) {
+  return Math.round(n * 10) / 10;
+}
+
+function unitName(raw) {
+  const text = String(raw || "").trim().toLowerCase().replace(/[µμ]/g, "u").replace(/\s+/g, "");
+  if (!text) return "";
+  if (text === "mcg" || text === "ug") return "mcg";
+  if (text === "mg") return "mg";
+  if (text === "g" || text === "gram" || text === "grams") return "g";
+  if (text === "iu") return "iu";
+  if (text.includes("%") || text === "dv") return "%";
+  return "";
+}
+
+function parseAmount(raw) {
+  if (raw == null || raw === "") return null;
+  if (typeof raw === "number") return { n: raw, unit: "" };
+  if (typeof raw === "object") {
+    const unit = unitName(raw.unit);
+    if (unit === "%") return { drop: true };
+    return { n: Number(raw.value ?? raw.amount), unit };
+  }
+  const text = String(raw).trim();
+  if (/%/.test(text)) return { drop: true };
+  const match = text.match(/^(-?\d+(?:\.\d+)?)\s*([a-zµμ%]+)?/i);
+  if (!match) return null;
+  return { n: Number(match[1]), unit: unitName(match[2] || "") };
+}
+
+function amountInUnit(raw, spec) {
+  const parsed = parseAmount(raw);
+  if (!parsed || parsed.drop) return null;
+  const n = parsed.n;
+  if (!Number.isFinite(n) || n < 0) return null;
+  let converted = n;
+  const unit = parsed.unit;
+  if (unit && unit !== spec.unit) {
+    if (unit === "iu") {
+      if (!spec.iuPer) return null;
+      converted = n / spec.iuPer;
+    } else if (unit === "g" && spec.unit === "mg") converted = n * 1000;
+    else if (unit === "g" && spec.unit === "mcg") converted = n * 1e6;
+    else if (unit === "mg" && spec.unit === "mcg") converted = n * 1000;
+    else if (unit === "mcg" && spec.unit === "mg") converted = n / 1000;
+    else if (unit === "mg" && spec.unit === "g") converted = n / 1000;
+    else if (unit === "mcg" && spec.unit === "g") converted = n / 1e6;
+    else return null;
+  }
+  if (converted > spec.max) return null;
+  const rounded = labelRound(converted);
+  if (rounded === 0 && converted > 0) return null;
+  return rounded;
+}
+
+function labelMacro(raw, max) {
+  return amountInUnit(raw, { unit: "g", max });
+}
+
+export function sanitizeLabel(raw) {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const block = source.serving && typeof source.serving === "object" ? source.serving : {};
+  const unitText = String(block.unit ?? source.servingUnit ?? "").toLowerCase();
+  const amount = Number(block.amount ?? source.servingAmount ?? (typeof source.serving === "number" ? source.serving : NaN));
+  const amountOk = Number.isFinite(amount) && amount > 0 && amount <= 5000;
+  let servingUnit = "";
+  if (/\bml\b|millilit/.test(unitText)) servingUnit = "ml";
+  else if (/count|tablet|capsule|piece|softgel|gummy|scoop/.test(unitText)) servingUnit = "count";
+  else if (unitText === "" || /\b(g|gram)/.test(unitText)) servingUnit = "g";
+  const household = /cup|tbsp|tablespoon|tsp|teaspoon|oz|ounce/.test(unitText);
+  const servingKnown = Boolean(servingUnit) && amountOk && !(household && servingUnit !== "ml" && servingUnit !== "g");
+  const serving = servingKnown ? labelRound(amount) : 100;
+  if (!servingKnown) servingUnit = "g";
+  const micros = {};
+  const bag = source.micros && typeof source.micros === "object" ? source.micros : {};
+  for (const [key, spec] of Object.entries(LABEL_MICROS)) {
+    const value = amountInUnit(bag[key] ?? source[key], spec);
+    if (value == null) continue;
+    micros[key] = value;
+  }
+  const kcal = amountInUnit(source.kcal, { unit: "kcal", max: 10000 });
+  return {
+    name: String(source.name || "").replace(/\s+/g, " ").trim().slice(0, 80),
+    serving,
+    servingUnit,
+    servingKnown,
+    kcal,
+    protein: labelMacro(source.protein, 1000),
+    fat: labelMacro(source.fat, 1000),
+    sat: labelMacro(source.sat, 1000),
+    carb: labelMacro(source.carb, 1000),
+    sugar: labelMacro(source.sugar, 1000),
+    fiber: labelMacro(source.fiber, 1000),
+    cholesterol: amountInUnit(source.cholesterol, { unit: "mg", max: 5000 }),
+    micros,
+  };
+}
+
+function labelImage(raw) {
+  const image = String(raw || "").trim().replace(/\s+/g, "");
+  if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[a-z0-9+/=]+$/i.test(image)) return { error: "Use a photo of the label." };
+  if (image.length > 1400000) return { error: "That photo is too large. Move closer and try again." };
+  return { image };
+}
+
+async function runVision(env, image) {
+  const input = {
+    messages: [
+      {
+        role: "system",
+        content: "Read a nutrition facts label. Reply with JSON only. Use the printed amount for one serving, never the % Daily Value. Use null when a nutrient is missing, unreadable, or shown only as % Daily Value. Do not calculate or guess. Vitamin D printed in IU converts as 40 IU = 1 mcg. Any other vitamin printed only in IU stays null. Serving unit is g, ml, or count. Prefer a printed gram or ml weight over a cup or spoon. Cholesterol is mg. Protein, fat, saturated fat, carbohydrate, sugar, and fiber are grams. Calories are the printed calories. Micro keys are vit_a mcg, vit_b1 mg, vit_b2 mg, vit_b3 mg, vit_b4 mg, vit_b5 mg, vit_b6 mg, vit_b7 mcg, vit_b9 mcg, vit_b12 mcg, vit_c mg, vit_d mcg, vit_e mg, vit_k mcg, min_na mg, min_k mg, min_ca mg, min_fe mg, min_zn mg, min_i mcg, min_mg mg, min_mn mg, min_cr mcg, min_cu mg, min_mo mcg, min_p mg, min_se mcg.",
+      },
+      {
+        role: "user",
+        content: "Read this label. Shape: {\"name\":\"\",\"serving\":{\"amount\":30,\"unit\":\"g\"},\"kcal\":null,\"protein\":null,\"fat\":null,\"sat\":null,\"carb\":null,\"sugar\":null,\"fiber\":null,\"cholesterol\":null,\"micros\":{}}",
+      },
+    ],
+    image,
+    max_tokens: 900,
+    temperature: 0,
+  };
+  try {
+    return await env.AI.run(VISION, input);
+  } catch (err) {
+    const message = String(err && err.message || err || "");
+    if (!/agree|license|acceptable use/i.test(message)) throw err;
+    await env.AI.run(VISION, { prompt: "agree" });
+    return await env.AI.run(VISION, input);
+  }
+}
+
+async function readLabel(request, env) {
+  if (request.method === "GET") return json({ ok: true, model: VISION, connected: Boolean(env.AI) });
+  if (request.method !== "POST") return json({ error: "Use POST." }, 405);
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "The label photo was not readable." }, 400);
+  }
+  const photo = labelImage(body.image);
+  if (photo.error) return json({ error: photo.error }, 400);
+  if (!env.AI) return json({ error: "The label reader is not connected." }, 500);
+  let result;
+  try {
+    result = await runVision(env, photo.image);
+  } catch (err) {
+    return json({ error: "The label reader did not answer.", detail: String(err && err.message || err || "").slice(0, 180) }, 502);
+  }
+  const responseText = typeof result?.response === "string"
+    ? result.response
+    : JSON.stringify(result?.response ?? result ?? "");
+  const parsed = result?.response && typeof result.response === "object"
+    ? result.response
+    : readJson(responseText);
+  if (!parsed) return json({ error: "The label photo did not yield numbers." }, 502);
+  return json(sanitizeLabel(parsed));
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/api/plate" || url.pathname === "/vAI/api/plate") return readPlate(request, env);
     if (url.pathname === "/api/think" || url.pathname === "/vAI/api/think") return readThink(request, env);
+    if (url.pathname === "/vAI/api/label") return readLabel(request, env);
     return env.ASSETS.fetch(request);
   },
 };
