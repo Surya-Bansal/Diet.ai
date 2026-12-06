@@ -1,4 +1,4 @@
-import { defaultGoals, normalizeFood } from "./calc.js";
+import { defaultGoals, normalizeFood, dayWeight } from "./calc.js";
 
 const LOCAL_KEY = "diet-log-v1";
 const CONFIG_KEY = "diet-log-config";
@@ -149,17 +149,35 @@ async function restAll(path) {
   return { data: rows };
 }
 
+// Steps, minutes, and weight were added to days after the first phones connected. Each level drops the
+// newest column, so a database that has not run the latest schema.sql still loads and saves the rest.
+const DAY_SELECTS = [
+  "person,date,exercise,burned,steps,minutes,weight",
+  "person,date,exercise,burned,steps,minutes",
+  "person,date,exercise,burned",
+];
+
+function missingDayColumn(error) {
+  return Boolean(error) && /steps|minutes|weight|column|schema cache/i.test(error.message || "");
+}
+
+async function pullDays() {
+  let result;
+  for (const columns of DAY_SELECTS) {
+    result = await restAll(`days?select=${columns}&order=person.asc,date.asc`);
+    if (!missingDayColumn(result.error)) return result;
+  }
+  return result;
+}
+
 export async function pullRemote(seedFoods) {
   const [foods, entries, goals, days] = await Promise.all([
     restAll("foods?select=id,data&order=id.asc"),
     restAll("entries?select=id,data&order=id.asc"),
     restAll("goals?select=person,data&order=person.asc"),
-    restAll("days?select=person,date,exercise,burned,steps,minutes&order=person.asc,date.asc"),
+    pullDays(),
   ]);
-  let dayRows = days;
-  if (dayRows.error && /steps|minutes|column|schema cache/i.test(dayRows.error.message || "")) {
-    dayRows = await restAll("days?select=person,date,exercise,burned&order=person.asc,date.asc");
-  }
+  const dayRows = days;
   const error = foods.error || entries.error || dayRows.error || goals.error;
   if (error) return { mode: "local", state: null, error: explainRemoteError(error) };
   let foodRows = prepareFoods((foods.data || []).map((r) => r.data));
@@ -183,6 +201,7 @@ export async function pullRemote(seedFoods) {
         burned: Number(r.burned) || 0,
         steps: r.steps == null ? undefined : Number(r.steps) || 0,
         minutes: r.minutes == null ? undefined : Number(r.minutes) || 0,
+        weight: r.weight == null ? undefined : Number(r.weight) || 0,
       })),
       goals: goalMap,
     },
@@ -210,23 +229,17 @@ export async function removeFoodRemote(id) {
 }
 
 export async function pushDay(day) {
-  const row = {
+  const base = {
     person: day.person,
     date: day.date,
     exercise: day.exercise || "",
     burned: Number(day.burned) || 0,
-    steps: Number(day.steps) || 0,
-    minutes: Number(day.minutes) || 0,
   };
-  let { error } = await upsert("days", [row]);
-  if (error && /steps|minutes|column|schema cache/i.test(error.message || "")) {
-    const retry = await upsert("days", [{
-      person: row.person,
-      date: row.date,
-      exercise: row.exercise,
-      burned: row.burned,
-    }]);
-    error = retry.error;
+  const activity = { ...base, steps: Number(day.steps) || 0, minutes: Number(day.minutes) || 0 };
+  let error;
+  for (const row of [{ ...activity, weight: dayWeight(day.weight) }, activity, base]) {
+    ({ error } = await upsert("days", [row]));
+    if (!missingDayColumn(error)) break;
   }
   if (error) throw new Error(explainRemoteError(error));
 }

@@ -21,6 +21,7 @@ create table if not exists days (
   burned numeric default 0,
   steps numeric default 0,
   minutes numeric default 0,
+  weight numeric default 0,
   primary key (person, date)
 );
 
@@ -51,5 +52,6 @@ grant select, insert, update, delete on public.days to anon, authenticated, serv
 grant select, insert, update, delete on public.goals to anon, authenticated, service_role;
 alter table days add column if not exists steps numeric default 0;
 alter table days add column if not exists minutes numeric default 0;
+alter table days add column if not exists weight numeric default 0;
 
 notify pgrst, 'reload schema';

@@ -218,6 +218,28 @@ export function hitCount(totals, keys, minimums) {
   return n;
 }
 
+// How much of a target is reached, from empty (0) to full (1). Draws the small Record pies.
+export function targetShare(value, target) {
+  const goal = Number(target);
+  if (!(goal > 0)) return 0;
+  return Math.max(0, Math.min(1, (Number(value) || 0) / goal));
+}
+
+// A typed body weight in kilograms. Anything that is not a positive number means none was recorded.
+export function dayWeight(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// Micro amounts run from hundreds of milligrams down to hundredths, so they need finer text than fmt.
+export function microNum(n) {
+  const value = Number(n) || 0;
+  if (!value) return "0";
+  if (value >= 100) return String(Math.round(value));
+  if (value >= 10) return String(round1(value));
+  return String(Number(value.toFixed(3)));
+}
+
 export function foodsText(entries) {
   return entries.map((e) => {
     const n = Number(e.amount);
@@ -451,5 +473,8 @@ export function selfTest(foods) {
     (row) => row.eaten,
   );
   check("averages skip days with no food", skipped === 200, skipped);
+  check("pie share fills to the target and stops full", targetShare(30, 36) === 30 / 36 && targetShare(40, 36) === 1 && targetShare(5, 0) === 0, targetShare(40, 36));
+  check("weight keeps a positive number only", dayWeight("63.5") === 63.5 && dayWeight("") === 0 && dayWeight("-2") === 0 && dayWeight("abc") === 0, dayWeight("63.5"));
+  check("micro text keeps small targets", microNum(0.05) === "0.05" && microNum(1234.5) === "1235" && microNum(12.34) === "12.3" && microNum(0) === "0", microNum(0.05));
   return lines;
 }

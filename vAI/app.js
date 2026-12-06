@@ -2,7 +2,7 @@ import {
   PEOPLE, MEALS, VITAMINS, MINERALS, defaultGoals, listForPerson, normalizeFood,
   scaleFood, sumEntries, hitCount, foodsText, mealGroups, orderedEntries, microValue, referenceAmount,
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
-  chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex,
+  chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -46,6 +46,8 @@ let editingMeal = "";
 let logFrom = "";
 let logTo = "";
 let logRangeCustom = false;
+let microOpen = false;
+let microJump = "";
 let chartOpen = false;
 let chartLo = 0;
 let chartHi = -1;
@@ -334,8 +336,7 @@ function todayView() {
   const g = goals();
   const meta = dayMeta();
   const groups = mealGroups(entries);
-  const vit = hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins);
-  const min = hitCount(totals, MINERALS.map(([k]) => k), g.minerals);
+  const { vit, min } = microHits(totals, g);
   const supp = supplementScore();
   const head = groups.map((group) => `<th>${esc(group.meal)}</th>`).join("");
   const row = (label, pick) => {
@@ -355,6 +356,11 @@ function todayView() {
       </tbody>
     </table></div></div>` : "";
   const lines = mealList(entries);
+  // Sugar turns coral at its maximum and fiber turns sage at its minimum, the same rule the Log uses.
+  const ringStat = (value, name, target, kind) => `
+      <div class="stat pie-stat"><div><b>${fmt(value)} g</b><em>${name} · of&nbsp;${fmt(target)}&nbsp;g</em></div>${targetRing(value, target, onGoal(kind, totals, g), `${name} ${fmt(value)} of ${fmt(target)} grams`)}</div>`;
+  const listStat = (key, name, hit, total) => `
+      <button type="button" class="stat link-stat" data-micro-open="${key}" aria-label="${name} ${hit} of ${total}. Open the vitamin and mineral charts"><span><b>${hit} / ${total}</b><em>${name}</em></span><span class="stat-expand">${magnifierIcon()}</span></button>`;
   return `
     <div class="top">
       <div>
@@ -373,12 +379,7 @@ function todayView() {
       <div class="metric"><div class="name">Carbohydrate</div><div class="val">${fmt(totals.carb)} g <span>of ${fmt(g.carbMax)} g max</span></div>${bar(totals.carb, g.carbMax, "var(--copper)", true)}<div class="note">${fmt(totals.carbOther)} g other · ${fmt(totals.sugar)} g sugar · ${fmt(totals.fiber)} g fiber</div></div>
       <div class="metric"><div class="name">Supplements</div><div class="val">${supp.goal ? `${supp.pct}%` : "—"} <span>${supp.goal ? `${supp.taken} of ${supp.goal}` : "Set on Goals"}</span></div>${supp.goal ? bar(supp.taken, supp.goal, "var(--sage)", true) : ""}</div>
     </div>
-    <div class="stats">
-      <div class="stat"><b>${fmt(totals.sugar)} g</b><em>Sugar · of ${fmt(g.sugarMax)} g</em></div>
-      <div class="stat"><b>${fmt(totals.fiber)} g</b><em>Fiber · of ${fmt(g.fiberMin)} g</em></div>
-      <div class="stat"><b>${vit} / ${VITAMINS.length}</b><em>Vitamins</em></div>
-      <div class="stat"><b>${min} / ${MINERALS.length}</b><em>Minerals</em></div>
-    </div>
+    <div class="stats">${ringStat(totals.sugar, "Sugar", g.sugarMax, "sugar")}${ringStat(totals.fiber, "Fiber", g.fiberMin, "fiber")}${listStat("vitamins", "Vitamins", vit, VITAMINS.length)}${listStat("minerals", "Minerals", min, MINERALS.length)}</div>
     ${matrix}
     <p class="foods"><strong>Foods · </strong>${entries.length ? esc(foodsText(entries)) : "Nothing logged yet."}</p>
     ${lines ? `<div class="card">${lines}</div>` : `<button class="btn" type="button" data-nav="add">Add a food</button>`}`;
@@ -623,8 +624,63 @@ function goalDonut(hit, total) {
   return `<svg viewBox="0 0 100 100" role="img"><g transform="rotate(-90 50 50)">${rings}</g><text x="50" y="48" text-anchor="middle" fill="#f4f1e8" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">${hit} of ${total}</text><text x="50" y="62" text-anchor="middle" fill="#7d8578" font-size="9" font-family="Segoe UI, sans-serif">on goal</text></svg>`;
 }
 
-function magnifierButton() {
-  return `<button type="button" class="iconbtn" id="chart-expand" aria-label="Open landscape chart"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"></circle><path d="M15.2 15.2 L20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg></button>`;
+function magnifierIcon() {
+  return `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"></circle><path d="M15.2 15.2 L20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg>`;
+}
+
+function magnifierButton(attrs = 'id="chart-expand" aria-label="Open landscape chart"') {
+  return `<button type="button" class="iconbtn" ${attrs}>${magnifierIcon()}</button>`;
+}
+
+function microHits(totals, g = goals()) {
+  return {
+    vit: hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins),
+    min: hitCount(totals, MINERALS.map(([k]) => k), g.minerals),
+  };
+}
+
+// A small ring filled to the share of a target that is reached. Sage is on target and coral is off it.
+// An empty ring still shows its state, as a faint full ring.
+function targetRing(value, target, onTarget, label) {
+  const turn = 2 * Math.PI * 15;
+  const filled = targetShare(value, target) * turn;
+  const tint = onTarget ? "var(--sage)" : "var(--over)";
+  const track = filled > 0
+    ? `<circle cx="20" cy="20" r="15" fill="none" stroke="var(--track)" stroke-width="7"></circle>`
+    : `<circle cx="20" cy="20" r="15" fill="none" style="stroke:${tint};stroke-opacity:0.65" stroke-width="7"></circle>`;
+  const arc = filled > 0
+    ? `<circle cx="20" cy="20" r="15" fill="none" style="stroke:${tint}" stroke-width="7" stroke-dasharray="${filled.toFixed(2)} ${turn.toFixed(2)}" transform="rotate(-90 20 20)"></circle>`
+    : "";
+  return `<svg class="ring" viewBox="0 0 40 40" role="img" aria-label="${esc(label)}">${track}${arc}</svg>`;
+}
+
+// Every vitamin and mineral as its own ring, in the same full-screen popup the log chart uses.
+function microPop() {
+  const totals = sumEntries(dayEntries());
+  const g = goals();
+  const { vit, min } = microHits(totals, g);
+  const section = (id, title, list, minimums) => `
+        <h2 id="${id}">${title}</h2>
+        <div class="micro-grid">${list.map(([key, label, unit]) => {
+          const got = Number(totals.micros[key]) || 0;
+          const target = Number(minimums[key]) || 0;
+          const text = `${microNum(got)} / ${microNum(target)} ${unit}`;
+          return `<div class="micro">${targetRing(got, target, got > target, `${label} ${text}`)}<b>${label}</b><span>${text}</span></div>`;
+        }).join("")}</div>`;
+  return `
+    <div class="chart-pop" id="micro-pop">
+      <div class="chart-pop-stage micro-stage">
+        <div class="chart-pop-head">
+          <div class="micro-title"><b>${esc(formatDate(date))} · ${esc(personName())}</b><span>${vit} of ${VITAMINS.length} vitamins and ${min} of ${MINERALS.length} minerals at target</span></div>
+          <button type="button" class="textbtn" id="micro-close">Close</button>
+        </div>
+        <div class="micro-body">
+          <p class="hint">Green cleared the minimum. Red is still short. Change the minimums on Goals.</p>
+          ${section("micro-vitamins", "Vitamins", VITAMINS, g.vitamins)}
+          ${section("micro-minerals", "Minerals", MINERALS, g.minerals)}
+        </div>
+      </div>
+    </div>`;
 }
 
 function logVisual(byDate, loggedAsc) {
@@ -1039,6 +1095,9 @@ function exerciseBlock(meta) {
       </div>
     </div>
     <div class="field"><label class="label" for="steps">Steps</label><input class="textin" id="steps" inputmode="numeric" value="${meta.steps || ""}" placeholder="0"></div>
+    <div class="field"><label class="label" for="weight">Weight</label>
+      <div class="amount"><input id="weight" inputmode="decimal" value="${meta.weight || ""}" placeholder="0" aria-label="Weight in kilograms"><span class="unit">kg</span></div>
+    </div>
     <div class="field"><label class="label" for="burned">Calories</label><input class="textin" id="burned" inputmode="decimal" value="${meta.burned || ""}" placeholder="0">
       <p class="hint">Steps add 24 kcal per 1,000. Exercise adds about 4.4 kcal per minute, or 5.6 for hiking. Edit it if that guess is off.</p>
     </div>`;
@@ -1602,6 +1661,9 @@ function render() {
   skipCapture = false;
   const screen = document.querySelector(".screen");
   const prevTop = screen ? screen.scrollTop : (document.scrollingElement?.scrollTop || 0);
+  // The landscape chart scrolls as one stage. The micro popup keeps its header and scrolls the list.
+  const popScroller = () => document.querySelector("#micro-pop .micro-body") || document.querySelector(".chart-pop-stage");
+  const prevPopTop = popScroller()?.scrollTop || 0;
   const focus = document.activeElement;
   const focusId = focus?.id;
   const start = focus?.selectionStart;
@@ -1610,9 +1672,20 @@ function render() {
   }[view] || todayView;
   const active = view === "search" ? (searchReturn === "foods" ? "foods" : "add") : view;
   const body = html();
-  const pop = chartOpen && view === "log" ? landscapePop() : "";
+  const pop = chartOpen && view === "log" ? landscapePop() : microOpen && view === "today" ? microPop() : "";
   document.body.classList.toggle("chart-open", Boolean(pop));
   app.innerHTML = `<div class="screen">${body}${notice ? `<p class="warn">${esc(notice)}</p>` : ""}</div>${pop}${nav(active)}`;
+  if (pop) {
+    const scroller = popScroller();
+    if (scroller) {
+      scroller.scrollTop = prevPopTop;
+      if (microJump) {
+        const section = document.getElementById(microJump);
+        if (section) scroller.scrollTop += section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      }
+    }
+  }
+  microJump = "";
   const next = document.querySelector(".screen");
   const targetId = scrollTarget;
   scrollTarget = "";
@@ -1998,6 +2071,7 @@ function saveDayFromInputs(source) {
   const existing = state.days.find((d) => d.person === person && d.date === date) || { steps: 0, burned: 0, minutes: 0, exercise: "" };
   const steps = Number(document.getElementById("steps")?.value) || 0;
   const minutes = Number(document.getElementById("minutes")?.value) || 0;
+  const weight = dayWeight(document.getElementById("weight")?.value);
   const exercise = readExerciseName();
   let burnedText = document.getElementById("burned")?.value ?? "";
   if (source === "activity") {
@@ -2018,6 +2092,7 @@ function saveDayFromInputs(source) {
     exercise,
     minutes,
     steps,
+    weight,
     burned: Number(burnedText) || 0,
   };
   const index = state.days.findIndex((d) => d.person === person && d.date === date);
@@ -2145,6 +2220,18 @@ function applyPreview() {
 }
 
 function onClick(e) {
+  const microBtn = e.target.closest("[data-micro-open]");
+  if (microBtn) {
+    microOpen = true;
+    microJump = microBtn.dataset.microOpen === "minerals" ? "micro-minerals" : "";
+    render();
+    return;
+  }
+  if (e.target.closest("#micro-close")) {
+    microOpen = false;
+    render();
+    return;
+  }
   if (e.target.closest("#chart-expand")) {
     chartOpen = true;
     chartLo = 0;
@@ -2161,6 +2248,7 @@ function onClick(e) {
   const navBtn = e.target.closest("[data-nav]");
   if (navBtn) {
     chartOpen = false;
+    microOpen = false;
     sliceDrag = "";
     const next = navBtn.dataset.nav;
     const keepPlate = next === "search" || (next === "add" && (view === "add" || view === "search"));
@@ -2419,6 +2507,7 @@ function onChange(e) {
     logTo = "";
     logRangeCustom = false;
     chartOpen = false;
+    microOpen = false;
     sliceDrag = "";
     chartLo = 0;
     chartHi = -1;
@@ -2608,7 +2697,7 @@ function onInput(e) {
     return;
   }
   if (e.target.id === "minutes" || e.target.id === "steps") { saveDayFromInputs("activity"); return; }
-  if (e.target.id === "burned") { saveDayFromInputs(); return; }
+  if (e.target.id === "burned" || e.target.id === "weight") { saveDayFromInputs(); return; }
   if (e.target.id === "food-filter") {
     draft.foodFilter = e.target.value;
     render();
@@ -2638,13 +2727,12 @@ async function applyBundledConfig() {
 function mergeRemoteDays(remoteDays, localDays) {
   const local = new Map(localDays.map((day) => [`${day.person}|${day.date}`, day]));
   return remoteDays.map((day) => {
-    if (day.steps != null && day.minutes != null) return day;
-    const previous = local.get(`${day.person}|${day.date}`);
-    if (!previous) return { ...day, steps: day.steps || 0, minutes: day.minutes || 0 };
+    const previous = local.get(`${day.person}|${day.date}`) || {};
     return {
       ...day,
       steps: day.steps == null ? (previous.steps || 0) : day.steps,
       minutes: day.minutes == null ? (previous.minutes || 0) : day.minutes,
+      weight: day.weight == null ? previous.weight : day.weight,
     };
   });
 }
@@ -2798,8 +2886,9 @@ if (params.has("selftest")) {
       runSearch(e.target.value);
       return;
     }
-    if (e.key === "Escape" && chartOpen) {
+    if (e.key === "Escape" && (chartOpen || microOpen)) {
       chartOpen = false;
+      microOpen = false;
       sliceDrag = "";
       render();
     }
