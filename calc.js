@@ -59,6 +59,38 @@ const MINERAL_MIN = {
   min_mg: 20, min_mn: 0.1, min_cr: 1, min_cu: 0.1, min_mo: 5, min_p: 50, min_se: 5,
 };
 
+// Recommended daily amounts for the three people. Surya and Sahi use the US National Academies figures that
+// Health Canada also uses, for men 31-50 and women 19-30. Nonu uses India's ICMR 2020 figures for the
+// nutrients it publishes, and the Canadian figures for women 31-50 for the rest. fiber is in grams.
+const RECOMMENDED = {
+  surya: {
+    vit_a: 900, vit_b1: 1.2, vit_b2: 1.3, vit_b3: 16, vit_b4: 0, vit_b5: 5, vit_b6: 1.3, vit_b7: 30,
+    vit_b9: 400, vit_b12: 2.4, vit_c: 90, vit_d: 15, vit_e: 15, vit_k: 120,
+    min_na: 1500, min_k: 3400, min_ca: 1000, min_fe: 8, min_zn: 11, min_i: 150, min_mg: 420,
+    min_mn: 2.3, min_cr: 35, min_cu: 0.9, min_mo: 45, min_p: 700, min_se: 55, fiber: 38,
+  },
+  sahi: {
+    vit_a: 700, vit_b1: 1.1, vit_b2: 1.1, vit_b3: 14, vit_b4: 0, vit_b5: 5, vit_b6: 1.3, vit_b7: 30,
+    vit_b9: 400, vit_b12: 2.4, vit_c: 75, vit_d: 15, vit_e: 15, vit_k: 90,
+    min_na: 1500, min_k: 2600, min_ca: 1000, min_fe: 18, min_zn: 8, min_i: 150, min_mg: 310,
+    min_mn: 1.8, min_cr: 25, min_cu: 0.9, min_mo: 45, min_p: 700, min_se: 55, fiber: 25,
+  },
+  nonu: {
+    vit_a: 840, vit_b1: 1.7, vit_b2: 2.4, vit_b3: 14, vit_b4: 0, vit_b5: 5, vit_b6: 1.9, vit_b7: 30,
+    vit_b9: 220, vit_b12: 2.2, vit_c: 65, vit_d: 15, vit_e: 15, vit_k: 90,
+    min_na: 1500, min_k: 2600, min_ca: 1000, min_fe: 29, min_zn: 13, min_i: 150, min_mg: 370,
+    min_mn: 1.8, min_cr: 25, min_cu: 0.9, min_mo: 45, min_p: 700, min_se: 55, fiber: 25,
+  },
+};
+
+// Harmful daily doses for adults: the US National Academies tolerable upper intake levels. Sodium uses its
+// chronic-disease line, because no upper level is set. A nutrient left out has no known harmful dose.
+export const HARMFUL = {
+  vit_a: 3000, vit_b3: 35, vit_b6: 100, vit_b9: 1000, vit_c: 2000, vit_d: 100, vit_e: 1000,
+  min_na: 2300, min_ca: 2500, min_fe: 45, min_zn: 40, min_i: 1100, min_mg: 350, min_mn: 11,
+  min_cu: 10, min_mo: 2000, min_p: 4000, min_se: 400,
+};
+
 const MICRO_ALIAS = {
   Vit_A_mcg: "vit_a", Vit_B1_mg: "vit_b1", Vit_B2_mg: "vit_b2", Vit_B3_mg: "vit_b3",
   Vit_B4: "vit_b4", Vit_B5_mg: "vit_b5", Vit_B6_mg: "vit_b6", Vit_B7_mcg: "vit_b7",
@@ -218,6 +250,65 @@ export function hitCount(totals, keys, minimums) {
   return n;
 }
 
+export function recommendedFor(personId) {
+  return RECOMMENDED[personId] || RECOMMENDED.surya;
+}
+
+// Where a day's amount sits for a nutrient to reach. "short" is under both lines, "low" met the lower one
+// (the minimum or the recommended amount), "met" reached both, and "over" reached the harmful dose.
+export function targetZone(amount, { minimum = 0, recommended = 0, harmful = 0 } = {}) {
+  const got = Number(amount) || 0;
+  if (harmful > 0 && got >= harmful) return "over";
+  const lines = [minimum, recommended].map(Number).filter((n) => n > 0);
+  const low = lines.length ? Math.min(...lines) : 0;
+  const high = lines.length ? Math.max(...lines) : 0;
+  if (high > 0 && got >= high) return "met";
+  if (low > 0 ? got >= low : got > 0) return "low";
+  return "short";
+}
+
+// The amount a ring fills to: the line where it turns green.
+export function fillLine({ minimum = 0, recommended = 0 } = {}) {
+  return Math.max(Number(minimum) || 0, Number(recommended) || 0);
+}
+
+// The same for a nutrient to keep down. "met" is under the ideal, "low" is up to the limit, and "over" is at it.
+export function limitZone(amount, { ideal = 0, limit = 0 } = {}) {
+  const got = Number(amount) || 0;
+  if (limit > 0 && got >= limit) return "over";
+  return ideal > 0 && got < ideal ? "met" : "low";
+}
+
+// The number inside a ring: the amount against the recommended amount, as a whole number with no cap.
+export function ringPercent(amount, recommended) {
+  const target = Number(recommended);
+  return target > 0 ? Math.round(((Number(amount) || 0) / target) * 100) : null;
+}
+
+// How many nutrients reached their recommended amount, out of the ones that have a recommendation.
+export function recommendedHits(totals, list, recommended) {
+  let hit = 0;
+  let total = 0;
+  for (const [key] of list) {
+    const target = Number(recommended?.[key]) || 0;
+    if (!(target > 0)) continue;
+    total += 1;
+    if ((Number(totals.micros[key]) || 0) >= target) hit += 1;
+  }
+  return { hit, total };
+}
+
+// WHO's lines for sugar are 5% of energy as the ideal and 10% as the limit. Saturated fat shows green under
+// 6% of energy and red from 10%. Four kcal to a gram of sugar and nine to a gram of fat.
+export function sugarIdeal(kcal) {
+  return round1(((Number(kcal) || 0) * 0.05) / 4);
+}
+
+export function satFatLines(kcal) {
+  const energy = Number(kcal) || 0;
+  return { ideal: round1((energy * 0.06) / 9), limit: round1((energy * 0.1) / 9) };
+}
+
 // How much of a target is reached, from empty (0) to full (1). Draws the small Record pies.
 export function targetShare(value, target) {
   const goal = Number(target);
@@ -272,6 +363,51 @@ export function mealGroups(entries) {
     map.get(e.meal).push(e);
   }
   return order.map((meal) => ({ meal, entries: map.get(meal), totals: sumEntries(map.get(meal)) }));
+}
+
+// Steps cost a fixed 0.024 kcal each above rest. A hard exercise set costs 4.4 kcal a minute above rest and
+// a normal one 4.1, the general strength row (5.0 MET) at about 62 kg. An easier set costs less.
+export const KCAL_PER_STEP = 0.024;
+export const KCAL_PER_MIN = 4.4;
+
+// A typed average heart rate for an exercise set, in beats per minute. Anything outside 60 to 230 means none.
+export function avgHeartRate(raw) {
+  const n = Math.round(Number(raw));
+  return Number.isFinite(n) && n >= 60 && n <= 230 ? n : 0;
+}
+
+// An exercise that is paid by its steps, such as a walk or a hike, instead of by its minutes.
+export function paidBySteps(exercise) {
+  const name = String(exercise || "").trim().toLowerCase();
+  return name.includes("walk") || name.includes("hik");
+}
+
+// Kcal a minute above rest for an exercise set. A hard session (130 or more) and a session with no heart
+// rate use the base rate. A normal session (110 to 129) uses 4.1 and an easy one (under 110) uses 3.2.
+export function effortRate(base, heartRate) {
+  const hr = Number(heartRate) || 0;
+  if (!(hr > 0) || hr >= 130) return base;
+  return Math.min(base, hr >= 110 ? 4.1 : 3.2);
+}
+
+// A walk or hike costs more than its flat-ground steps when its average heart rate runs above a usual walking
+// pulse. The uplift reaches double at 150.
+export function hillsUplift(heartRate) {
+  const hr = Number(heartRate) || 0;
+  if (!(hr > 120)) return 1;
+  return Math.min(2, 1 + (hr - 120) / 30);
+}
+
+// Calories above rest for a day: steps at the fixed rate plus the exercise minutes at their rate. A walk or
+// hike with steps is paid once, by those steps.
+export function activityCalories(steps, minutes, exercise, heartRate) {
+  const hr = avgHeartRate(heartRate);
+  const stepKcal = (Number(steps) || 0) * KCAL_PER_STEP;
+  const mins = Number(minutes) || 0;
+  const raw = mins > 0 && paidBySteps(exercise)
+    ? (stepKcal > 0 ? stepKcal * hillsUplift(hr) : mins * effortRate(KCAL_PER_MIN, hr))
+    : stepKcal + mins * effortRate(KCAL_PER_MIN, hr);
+  return raw ? round1(raw) : 0;
 }
 
 export function chartBurn(activity, resting) {
@@ -476,5 +612,21 @@ export function selfTest(foods) {
   check("pie share fills to the target and stops full", targetShare(30, 36) === 30 / 36 && targetShare(40, 36) === 1 && targetShare(5, 0) === 0, targetShare(40, 36));
   check("weight keeps a positive number only", dayWeight("63.5") === 63.5 && dayWeight("") === 0 && dayWeight("-2") === 0 && dayWeight("abc") === 0, dayWeight("63.5"));
   check("micro text keeps small targets", microNum(0.05) === "0.05" && microNum(1234.5) === "1235" && microNum(12.34) === "12.3" && microNum(0) === "0", microNum(0.05));
+  const lines3 = { minimum: 5, recommended: 50, harmful: 400 };
+  check("zone runs short, low, met, over", targetZone(1, lines3) === "short" && targetZone(5, lines3) === "low" && targetZone(49.9, lines3) === "low" && targetZone(50, lines3) === "met" && targetZone(399, lines3) === "met" && targetZone(400, lines3) === "over", targetZone(50, lines3));
+  check("a zero minimum needs a real amount", targetZone(0, { minimum: 0 }) === "short" && targetZone(0.1, { minimum: 0 }) === "low", targetZone(0, { minimum: 0 }));
+  check("a minimum above the recommended amount turns green there", targetZone(20, { minimum: 30, recommended: 25 }) === "short" && targetZone(26, { minimum: 30, recommended: 25 }) === "low" && targetZone(30, { minimum: 30, recommended: 25 }) === "met" && fillLine({ minimum: 30, recommended: 25 }) === 30, targetZone(26, { minimum: 30, recommended: 25 }));
+  check("limit zone is met under the ideal and over at the limit", limitZone(10, { ideal: 25, limit: 36 }) === "met" && limitZone(25, { ideal: 25, limit: 36 }) === "low" && limitZone(35.9, { ideal: 25, limit: 36 }) === "low" && limitZone(36, { ideal: 25, limit: 36 }) === "over", limitZone(36, { ideal: 25, limit: 36 }));
+  check("ring percent is whole and uncapped", ringPercent(5004, 2.4) === 208500 && ringPercent(37.8, 50) === 76 && ringPercent(5, 0) === null, ringPercent(5004, 2.4));
+  const hits = recommendedHits({ micros: { vit_a: 900, vit_b1: 1, vit_b4: 5 } }, VITAMINS, recommendedFor("surya"));
+  check("recommended hits skip nutrients without a recommendation", hits.hit === 1 && hits.total === 13, JSON.stringify(hits));
+  check("each person has their own recommended amounts", recommendedFor("surya").min_fe === 8 && recommendedFor("sahi").min_fe === 18 && recommendedFor("nonu").min_fe === 29 && recommendedFor("nonu").min_mg === 370, recommendedFor("nonu").min_fe);
+  check("every nutrient has a recommended amount except adenine", [...VITAMINS, ...MINERALS].every(([key]) => key === "vit_b4" || recommendedFor("sahi")[key] > 0));
+  check("sugar and saturated fat lines follow calories", sugarIdeal(2050) === 25.6 && satFatLines(2050).ideal === 13.7 && satFatLines(2050).limit === 22.8, JSON.stringify(satFatLines(2050)));
+  check("steps keep the fixed multiplier", activityCalories(6000, 0, "") === 144 && activityCalories(0, 0, "") === 0, activityCalories(6000, 0, ""));
+  check("heart rate keeps a pulse in beats per minute", avgHeartRate("") === 0 && avgHeartRate("135") === 135 && avgHeartRate("134.6") === 135 && avgHeartRate(59) === 0 && avgHeartRate(231) === 0 && avgHeartRate("abc") === 0, avgHeartRate("134.6"));
+  check("exercise minutes follow the average heart rate", activityCalories(0, 60, "Push", 0) === 264 && activityCalories(0, 60, "Push", 135) === 264 && activityCalories(0, 60, "Pull", 116) === 246 && activityCalories(0, 60, "Legs & Abs", 100) === 192, activityCalories(0, 60, "Pull", 116));
+  check("steps and a session add up", activityCalories(6000, 60, "Push", 130) === 408, activityCalories(6000, 60, "Push", 130));
+  check("a walk or hike is paid by its steps once", activityCalories(6000, 60, "Hiking", 0) === 144 && activityCalories(6000, 60, "Walking", 135) === 216 && activityCalories(0, 60, "Hiking", 150) === 264 && hillsUplift(200) === 2, activityCalories(6000, 60, "Walking", 135));
   return lines;
 }

@@ -10,6 +10,7 @@
   --sage: #b7c7a4;
   --wheat: #d7c4a3;
   --over: #e07a5f;
+  --amber: #e6c35c;
   --track: #2a312b;
   --nav: #161a16;
   color-scheme: dark;
@@ -59,16 +60,20 @@ h1 { margin: 0; font-size: 28px; font-weight: 650; letter-spacing: -0.04em; }
 .bar { height: 5px; background: var(--track); border-radius: 99px; grid-column: 1 / -1; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 99px; }
 .note { grid-column: 1 / -1; margin-top: 2px; }
-.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 8px; margin-top: 12px; }
 .stat { background: var(--inset); border-radius: 12px; padding: 8px 10px; }
 .stat b { display: block; font-size: 16px; letter-spacing: -0.03em; }
 .stat em { font-style: normal; color: var(--dim); font-size: 11px; }
 .pie-stat { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-.stat .ring { display: block; width: 40px; height: 40px; }
+.pie-stat > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.pie-stat b { flex: 0 0 100%; }
+.stat .ring { display: block; flex: 0 0 auto; width: 56px; height: 56px; }
+.stack-stat { display: grid; grid-template-rows: 1fr 1fr; padding: 4px 6px; }
 .link-stat {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
-  width: 100%; border: 0; text-align: left; color: var(--text);
+  width: 100%; border: 0; background: none; padding: 4px; text-align: left; color: var(--text);
 }
+.stack-stat .link-stat + .link-stat { border-top: 1px solid var(--line); }
 .stat-expand { display: inline-flex; color: var(--dim); }
 .table-wrap { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; overflow-x: auto; }
 table { width: max-content; min-width: 100%; border-collapse: collapse; }
@@ -202,9 +207,11 @@ body.chart-open { overflow: hidden; }
 .micro-body { min-height: 0; overflow-y: auto; }
 .micro-title b { font-size: 16px; }
 .micro-title span { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
-.micro-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 12px 8px; margin-top: 8px; }
+.micro-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 14px 8px; margin-top: 8px; }
 .micro { min-width: 0; text-align: center; }
-.micro .ring { width: 48px; height: 48px; margin: 0 auto; }
+.micro .ring { width: 72px; height: 72px; margin: 0 auto; }
+.zone-key { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.zone-key i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; }
 .micro b { display: block; margin-top: 4px; font-size: 11px; font-weight: 650; line-height: 1.25; }
 .micro span { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .textbtn.danger { color: var(--over); white-space: nowrap; }

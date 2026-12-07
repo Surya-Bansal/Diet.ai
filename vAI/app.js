@@ -1127,7 +1127,7 @@ function exerciseBlock(meta) {
       <div class="amount"><input id="weight" inputmode="decimal" value="${meta.weight || ""}" placeholder="0" aria-label="Weight in kilograms"><span class="unit">kg</span></div>
     </div>
     <div class="field"><label class="label" for="burned">Calories</label><input class="textin" id="burned" inputmode="decimal" value="${meta.burned || ""}" placeholder="0">
-      <p class="hint">Steps add 24 kcal per 1,000. An exercise adds 4.4 kcal a minute, and its average heart rate lowers that to 3.8 (110 to 129) or 3.2 (under 110). A walk or hike is paid by its steps, and a pulse above 120 adds for hills. Edit the number if the guess is off.</p>
+      <p class="hint">Steps add 24 kcal per 1,000. An exercise adds 4.4 kcal a minute, and its average heart rate lowers that to 4.1 (110 to 129) or 3.2 (under 110). A walk or hike is paid by its steps, and a pulse above 120 adds for hills. Edit the number if the guess is off.</p>
     </div>`;
 }
 

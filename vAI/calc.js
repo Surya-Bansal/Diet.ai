@@ -365,8 +365,8 @@ export function mealGroups(entries) {
   return order.map((meal) => ({ meal, entries: map.get(meal), totals: sumEntries(map.get(meal)) }));
 }
 
-// Steps cost a fixed 0.024 kcal each above rest. An exercise set costs 4.4 kcal a minute above rest at
-// 63.5 kg (strength at 5.0 MET), and its average heart rate lowers that for an easier session.
+// Steps cost a fixed 0.024 kcal each above rest. A hard exercise set costs 4.4 kcal a minute above rest and
+// a normal one 4.1, the general strength row (5.0 MET) at about 62 kg. An easier set costs less.
 export const KCAL_PER_STEP = 0.024;
 export const KCAL_PER_MIN = 4.4;
 
@@ -383,11 +383,11 @@ export function paidBySteps(exercise) {
 }
 
 // Kcal a minute above rest for an exercise set. A hard session (130 or more) and a session with no heart
-// rate use the base rate. An average session (110 to 129) uses 3.8 and an easy one (under 110) uses 3.2.
+// rate use the base rate. A normal session (110 to 129) uses 4.1 and an easy one (under 110) uses 3.2.
 export function effortRate(base, heartRate) {
   const hr = Number(heartRate) || 0;
   if (!(hr > 0) || hr >= 130) return base;
-  return Math.min(base, hr >= 110 ? 3.8 : 3.2);
+  return Math.min(base, hr >= 110 ? 4.1 : 3.2);
 }
 
 // A walk or hike costs more than its flat-ground steps when its average heart rate runs above a usual walking
@@ -625,7 +625,7 @@ export function selfTest(foods) {
   check("sugar and saturated fat lines follow calories", sugarIdeal(2050) === 25.6 && satFatLines(2050).ideal === 13.7 && satFatLines(2050).limit === 22.8, JSON.stringify(satFatLines(2050)));
   check("steps keep the fixed multiplier", activityCalories(6000, 0, "") === 144 && activityCalories(0, 0, "") === 0, activityCalories(6000, 0, ""));
   check("heart rate keeps a pulse in beats per minute", avgHeartRate("") === 0 && avgHeartRate("135") === 135 && avgHeartRate("134.6") === 135 && avgHeartRate(59) === 0 && avgHeartRate(231) === 0 && avgHeartRate("abc") === 0, avgHeartRate("134.6"));
-  check("exercise minutes follow the average heart rate", activityCalories(0, 60, "Push", 0) === 264 && activityCalories(0, 60, "Push", 135) === 264 && activityCalories(0, 60, "Pull", 116) === 228 && activityCalories(0, 60, "Legs & Abs", 100) === 192, activityCalories(0, 60, "Pull", 116));
+  check("exercise minutes follow the average heart rate", activityCalories(0, 60, "Push", 0) === 264 && activityCalories(0, 60, "Push", 135) === 264 && activityCalories(0, 60, "Pull", 116) === 246 && activityCalories(0, 60, "Legs & Abs", 100) === 192, activityCalories(0, 60, "Pull", 116));
   check("steps and a session add up", activityCalories(6000, 60, "Push", 130) === 408, activityCalories(6000, 60, "Push", 130));
   check("a walk or hike is paid by its steps once", activityCalories(6000, 60, "Hiking", 0) === 144 && activityCalories(6000, 60, "Walking", 135) === 216 && activityCalories(0, 60, "Hiking", 150) === 264 && hillsUplift(200) === 2, activityCalories(6000, 60, "Walking", 135));
   return lines;

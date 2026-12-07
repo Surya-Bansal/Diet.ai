@@ -3,6 +3,8 @@ import {
   scaleFood, sumEntries, hitCount, foodsText, mealGroups, orderedEntries, microValue, referenceAmount,
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
+  recommendedFor, HARMFUL, targetZone, limitZone, fillLine, ringPercent, recommendedHits, sugarIdeal, satFatLines,
+  activityCalories, avgHeartRate,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -90,25 +92,8 @@ function dayEntries() {
   return state.entries.filter((e) => e.person === person && e.date === date);
 }
 
-const KCAL_PER_STEP = 0.024;
-// Net kcal per minute above rest at 63.5 kg. Strength is 5.0 MET, hiking is 6.0 MET.
-const KCAL_PER_MIN = 4.4;
-const HIKE_KCAL_PER_MIN = 5.6;
-
-function kcalPerMinute(exercise) {
-  const name = String(exercise || "").trim().toLowerCase();
-  if (name.includes("hik")) return HIKE_KCAL_PER_MIN;
-  return KCAL_PER_MIN;
-}
-
-function activityCalories(steps, minutes, exercise) {
-  const raw = (Number(steps) || 0) * KCAL_PER_STEP + (Number(minutes) || 0) * kcalPerMinute(exercise);
-  if (!raw) return 0;
-  return round1(raw);
-}
-
 function dayMeta() {
-  return state.days.find((d) => d.person === person && d.date === date) || { exercise: "", burned: 0, steps: 0, minutes: 0 };
+  return state.days.find((d) => d.person === person && d.date === date) || { exercise: "", burned: 0, steps: 0, minutes: 0, avgHr: 0 };
 }
 
 function exerciseSets() {
@@ -348,16 +333,21 @@ function todayView() {
       </tbody>
     </table></div></div>` : "";
   const lines = mealList(entries);
-  // Sugar turns coral at its maximum and fiber turns sage at its minimum, the same rule the Log uses.
-  const ringStat = (value, name, target, kind) => `
-      <div class="stat pie-stat"><div><b>${fmt(value)} g</b><em>${name} · of&nbsp;${fmt(target)}&nbsp;g</em></div>${targetRing(value, target, onGoal(kind, totals, g), `${name} ${fmt(value)} of ${fmt(target)} grams`)}</div>`;
+  // Each ring is filled to the share of its line that is reached and takes the colour of its zone: coral
+  // short or over, amber at the minimum, sage at the recommended amount. Fiber fills to where it turns
+  // green. Sugar and saturated fat fill to the line where they turn red.
+  const satFat = satFatLines(g.kcal);
+  const fiberLines = { minimum: g.fiberMin, recommended: recommendedFor(person).fiber };
+  const fiberTarget = fillLine(fiberLines);
+  const ringStat = (value, name, zone, target) => `
+      <div class="stat pie-stat"><div><b>${fmt(value)} g</b><em>${name}</em><em>of&nbsp;${fmt(target)}&nbsp;g</em></div>${targetRing(zone, targetShare(value, target), `${name} ${fmt(value)} of ${fmt(target)} grams`)}</div>`;
   const listStat = (key, name, hit, total) => `
-      <button type="button" class="stat link-stat" data-micro-open="${key}" aria-label="${name} ${hit} of ${total}. Open the vitamin and mineral charts"><span><b>${hit} / ${total}</b><em>${name}</em></span><span class="stat-expand">${magnifierIcon()}</span></button>`;
+      <button type="button" class="link-stat" data-micro-open="${key}" aria-label="${name} ${hit} of ${total} above your minimum. Open the vitamin and mineral charts"><span><b>${hit} / ${total}</b><em>${name}</em></span><span class="stat-expand">${magnifierIcon()}</span></button>`;
   return `
     <div class="top">
       <div>
         <h1>Record</h1>
-        <p class="sub">${esc(formatDate(date))}${meta.exercise ? ` · ${esc(meta.exercise)}` : ""}${meta.minutes ? ` · ${fmt(meta.minutes)} min` : ""}${meta.steps ? ` · ${Number(meta.steps).toLocaleString("en-US")} steps` : ""} · ${kcal(meta.burned)} kcal burned</p>
+        <p class="sub">${esc(formatDate(date))}${meta.exercise ? ` · ${esc(meta.exercise)}` : ""}${meta.minutes ? ` · ${fmt(meta.minutes)} min` : ""}${meta.avgHr ? ` · avg HR ${meta.avgHr}` : ""}${meta.steps ? ` · ${Number(meta.steps).toLocaleString("en-US")} steps` : ""} · ${kcal(meta.burned)} kcal burned</p>
       </div>
       <select class="who" id="person">${PEOPLE.map((p) => `<option value="${p.id}" ${p.id === person ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
     </div>
@@ -371,7 +361,12 @@ function todayView() {
       <div class="metric"><div class="name">Carbohydrate</div><div class="val">${fmt(totals.carb)} g <span>of ${fmt(g.carbMax)} g max</span></div>${bar(totals.carb, g.carbMax, "var(--copper)", true)}<div class="note">${fmt(totals.carbOther)} g other · ${fmt(totals.sugar)} g sugar · ${fmt(totals.fiber)} g fiber</div></div>
       <div class="metric"><div class="name">Supplements</div><div class="val">${supp.goal ? `${supp.pct}%` : "—"} <span>${supp.goal ? `${supp.taken} of ${supp.goal}` : "Set on Goals"}</span></div>${supp.goal ? bar(supp.taken, supp.goal, "var(--sage)", true) : ""}</div>
     </div>
-    <div class="stats">${ringStat(totals.sugar, "Sugar", g.sugarMax, "sugar")}${ringStat(totals.fiber, "Fiber", g.fiberMin, "fiber")}${listStat("vitamins", "Vitamins", vit, VITAMINS.length)}${listStat("minerals", "Minerals", min, MINERALS.length)}</div>
+    <div class="stats">
+      ${ringStat(totals.sugar, "Sugar", limitZone(totals.sugar, { ideal: sugarIdeal(g.kcal), limit: g.sugarMax }), g.sugarMax)}
+      ${ringStat(totals.fiber, "Fiber", targetZone(totals.fiber, fiberLines), fiberTarget)}
+      ${ringStat(totals.fatSat, "Sat fat", limitZone(totals.fatSat, satFat), satFat.limit)}
+      <div class="stat stack-stat">${listStat("vitamins", "Vitamins", vit, VITAMINS.length)}${listStat("minerals", "Minerals", min, MINERALS.length)}</div>
+    </div>
     ${matrix}
     <p class="foods"><strong>Foods · </strong>${entries.length ? esc(foodsText(entries)) : "Nothing logged yet."}</p>
     ${lines ? `<div class="card">${lines}</div>` : `<button class="btn" type="button" data-nav="add">Add a food</button>`}`;
@@ -624,6 +619,7 @@ function magnifierButton(attrs = 'id="chart-expand" aria-label="Open landscape c
   return `<button type="button" class="iconbtn" ${attrs}>${magnifierIcon()}</button>`;
 }
 
+// Vitamins and minerals above the saved minimums. The Record tiles and the CSV count this way.
 function microHits(totals, g = goals()) {
   return {
     vit: hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins),
@@ -631,43 +627,72 @@ function microHits(totals, g = goals()) {
   };
 }
 
-// A small ring filled to the share of a target that is reached. Sage is on target and coral is off it.
-// An empty ring still shows its state, as a faint full ring.
-function targetRing(value, target, onTarget, label) {
-  const turn = 2 * Math.PI * 15;
-  const filled = targetShare(value, target) * turn;
-  const tint = onTarget ? "var(--sage)" : "var(--over)";
-  const track = filled > 0
-    ? `<circle cx="20" cy="20" r="15" fill="none" stroke="var(--track)" stroke-width="7"></circle>`
-    : `<circle cx="20" cy="20" r="15" fill="none" style="stroke:${tint};stroke-opacity:0.65" stroke-width="7"></circle>`;
-  const arc = filled > 0
-    ? `<circle cx="20" cy="20" r="15" fill="none" style="stroke:${tint}" stroke-width="7" stroke-dasharray="${filled.toFixed(2)} ${turn.toFixed(2)}" transform="rotate(-90 20 20)"></circle>`
-    : "";
-  return `<svg class="ring" viewBox="0 0 40 40" role="img" aria-label="${esc(label)}">${track}${arc}</svg>`;
+// The same count against the recommended amounts, shown inside the popup.
+function microRecommended(totals) {
+  const recommended = recommendedFor(person);
+  const vit = recommendedHits(totals, VITAMINS, recommended);
+  const min = recommendedHits(totals, MINERALS, recommended);
+  return { vit: vit.hit, vitTotal: vit.total, min: min.hit, minTotal: min.total };
+}
+
+const ZONE_COLOR = { short: "var(--over)", low: "var(--amber)", met: "var(--sage)", over: "var(--over)", none: "var(--dim)" };
+
+// The share inside a ring sits in its hole, 23 units wide. A long percentage shrinks to fit the hole, and one
+// of six or more characters keeps its size and squeezes its letters instead.
+function ringText(percent) {
+  if (percent === undefined) return "";
+  const value = percent === null ? "–" : `${percent}%`;
+  const squeeze = value.length >= 6;
+  const size = percent === null ? 10 : squeeze ? 6.4 : Math.min(10, 23 / (String(percent).length * 0.6 + 1));
+  const fit = squeeze ? ' textLength="24" lengthAdjust="spacingAndGlyphs"' : "";
+  return `<text x="20" y="20" dy=".36em" text-anchor="middle"${fit} style="fill:var(--text);font-size:${size.toFixed(2)};font-weight:700">${value}</text>`;
+}
+
+// A doughnut filled to the share of a reference that is reached and coloured by its zone: coral short,
+// amber at the minimum, sage at the recommended amount, grey with no recommendation. Past the harmful dose
+// the whole ring is coral. An empty ring still shows its state, as a faint full ring.
+function targetRing(zone, fill, label, percent) {
+  const turn = 2 * Math.PI * 16.5;
+  const tint = ZONE_COLOR[zone] || "var(--sage)";
+  const share = Math.min(1, Math.max(0, Number(fill) || 0));
+  const ring = (stroke, arc = "") => `<circle cx="20" cy="20" r="16.5" fill="none" stroke-width="5.5" style="stroke:${stroke}"${arc}></circle>`;
+  const whole = zone === "over" || share >= 1;
+  const track = whole ? "" : share > 0 ? ring("var(--track)") : ring(`${tint};stroke-opacity:0.65`);
+  const arc = whole
+    ? ring(tint)
+    : share > 0 ? ring(tint, ` stroke-dasharray="${(share * turn).toFixed(2)} ${turn.toFixed(2)}" transform="rotate(-90 20 20)"`) : "";
+  return `<svg class="ring" viewBox="0 0 40 40" role="img" aria-label="${esc(label)}">${track}${arc}${ringText(percent)}</svg>`;
 }
 
 // Every vitamin and mineral as its own ring, in the same full-screen popup the log chart uses.
 function microPop() {
   const totals = sumEntries(dayEntries());
   const g = goals();
+  const recommended = recommendedFor(person);
   const { vit, min } = microHits(totals, g);
+  const goal = microRecommended(totals);
   const section = (id, title, list, minimums) => `
         <h2 id="${id}">${title}</h2>
         <div class="micro-grid">${list.map(([key, label, unit]) => {
           const got = Number(totals.micros[key]) || 0;
-          const target = Number(minimums[key]) || 0;
-          const text = `${microNum(got)} / ${microNum(target)} ${unit}`;
-          return `<div class="micro">${targetRing(got, target, got > target, `${label} ${text}`)}<b>${label}</b><span>${text}</span></div>`;
+          const minimum = Number(minimums[key]) || 0;
+          const target = Number(recommended[key]) || 0;
+          const text = target > 0 ? `${microNum(got)} / ${microNum(target)} ${unit}` : `${microNum(got)} ${unit} · no recommendation`;
+          const zone = target > 0
+            ? targetZone(got, { minimum, recommended: target, harmful: Number(HARMFUL[key]) || 0 })
+            : "none";
+          const percent = ringPercent(got, target);
+          return `<div class="micro">${targetRing(zone, targetShare(got, fillLine({ minimum, recommended: target })), `${label} ${text}${percent === null ? "" : `, ${percent} percent`}`, percent)}<b>${label}</b><span>${text}</span></div>`;
         }).join("")}</div>`;
   return `
     <div class="chart-pop" id="micro-pop">
       <div class="chart-pop-stage micro-stage">
         <div class="chart-pop-head">
-          <div class="micro-title"><b>${esc(formatDate(date))} · ${esc(personName())}</b><span>${vit} of ${VITAMINS.length} vitamins and ${min} of ${MINERALS.length} minerals at target</span></div>
+          <div class="micro-title"><b>${esc(formatDate(date))} · ${esc(personName())}</b><span>Above minimum: vitamins ${vit}/${VITAMINS.length}, minerals ${min}/${MINERALS.length}</span><span>At recommended: vitamins ${goal.vit}/${goal.vitTotal}, minerals ${goal.min}/${goal.minTotal}</span></div>
           <button type="button" class="textbtn" id="micro-close">Close</button>
         </div>
         <div class="micro-body">
-          <p class="hint">Green cleared the minimum. Red is still short. Change the minimums on Goals.</p>
+          <p class="hint zone-key"><span><i style="background:var(--sage)"></i>Recommended amount reached</span><span><i style="background:var(--amber)"></i>Minimum met</span><span><i style="background:var(--over)"></i>Short, or a full ring past the harmful dose</span></p>
           ${section("micro-vitamins", "Vitamins", VITAMINS, g.vitamins)}
           ${section("micro-minerals", "Minerals", MINERALS, g.minerals)}
         </div>
@@ -1062,7 +1087,7 @@ function exerciseEditor() {
     </div>`).join("");
   return `
     <h2>Exercise sets</h2>
-    <p class="hint">These are the choices on Record. A name containing "hik" uses the hiking calorie rate. Any other name uses the gym rate.</p>
+    <p class="hint">These are the choices on Record. A name containing "walk" or "hik" is paid by its steps, and its average heart rate adds for hills. Any other name uses the gym rate, which an easy average heart rate lowers.</p>
     <div class="card">${rows || `<p class="hint">None yet.</p>`}
       <div class="field"><label class="label" for="exercise-add-name">Add</label><input class="textin" id="exercise-add-name" placeholder="Legs"></div>
       <button class="btn secondary" type="button" id="exercise-add">Add exercise</button>
@@ -1086,12 +1111,15 @@ function exerciseBlock(meta) {
         <input class="textin" id="minutes" inputmode="numeric" value="${meta.minutes || ""}" placeholder="Minutes" aria-label="Exercise minutes">
       </div>
     </div>
-    <div class="field"><label class="label" for="steps">Steps</label><input class="textin" id="steps" inputmode="numeric" value="${meta.steps || ""}" placeholder="0"></div>
+    <div class="pair">
+      <div class="field"><label class="label" for="avg-hr">Avg heart rate</label><input class="textin" id="avg-hr" inputmode="numeric" value="${meta.avgHr || ""}" placeholder="Optional" aria-label="Average heart rate of the exercise set"></div>
+      <div class="field"><label class="label" for="steps">Steps</label><input class="textin" id="steps" inputmode="numeric" value="${meta.steps || ""}" placeholder="0"></div>
+    </div>
     <div class="field"><label class="label" for="weight">Weight</label>
       <div class="amount"><input id="weight" inputmode="decimal" value="${meta.weight || ""}" placeholder="0" aria-label="Weight in kilograms"><span class="unit">kg</span></div>
     </div>
     <div class="field"><label class="label" for="burned">Calories</label><input class="textin" id="burned" inputmode="decimal" value="${meta.burned || ""}" placeholder="0">
-      <p class="hint">Steps add 24 kcal per 1,000. Exercise adds about 4.4 kcal per minute, or 5.6 for hiking. Edit it if that guess is off.</p>
+      <p class="hint">Steps add 24 kcal per 1,000. An exercise adds 4.4 kcal a minute, and its average heart rate lowers that to 4.1 (110 to 129) or 3.2 (under 110). A walk or hike is paid by its steps, and a pulse above 120 adds for hills. Edit the number if the guess is off.</p>
     </div>`;
 }
 
@@ -1494,6 +1522,10 @@ function goalsView() {
       ${goalInput("fiberMin", "Fiber minimum", g.fiberMin)}
     </div>
     ${exerciseEditor()}
+    <div class="pair">
+      ${goalInput("restingBurn", "Resting burn, kcal a day", g.restingBurn)}
+    </div>
+    <p class="hint">The Log chart adds the resting burn to each day's activity. A DEXA report or a BMR calculator gives the figure.</p>
     <p class="hint">A vitamin or mineral counts when today's foods clear the minimum. Empty cells on a food do not count.</p>
     <details><summary>Vitamin minimums (${VITAMINS.length})</summary>${nutrient(VITAMINS, "vitamins")}</details>
     <details><summary>Mineral minimums (${MINERALS.length})</summary>${nutrient(MINERALS, "minerals")}</details>
@@ -1968,15 +2000,16 @@ function saveDayFromInputs(source) {
   const steps = Number(document.getElementById("steps")?.value) || 0;
   const minutes = Number(document.getElementById("minutes")?.value) || 0;
   const weight = dayWeight(document.getElementById("weight")?.value);
+  const avgHr = avgHeartRate(document.getElementById("avg-hr")?.value);
   const exercise = readExerciseName();
   let burnedText = document.getElementById("burned")?.value ?? "";
   if (source === "activity") {
-    const previous = activityCalories(existing.steps, existing.minutes, existing.exercise);
+    const previous = activityCalories(existing.steps, existing.minutes, existing.exercise, existing.avgHr);
     const stepsOnly = activityCalories(existing.steps, 0, "");
     const following = matchesCalorieGuess(burnedText, previous)
       || ((Number(existing.minutes) || 0) > 0 && matchesCalorieGuess(burnedText, stepsOnly));
     if (following) {
-      const next = activityCalories(steps, minutes, exercise);
+      const next = activityCalories(steps, minutes, exercise, avgHr);
       burnedText = next ? String(next) : "";
       const box = document.getElementById("burned");
       if (box) box.value = burnedText;
@@ -1989,6 +2022,7 @@ function saveDayFromInputs(source) {
     minutes,
     steps,
     weight,
+    avgHr,
     burned: Number(burnedText) || 0,
   };
   const index = state.days.findIndex((d) => d.person === person && d.date === date);
@@ -2007,7 +2041,7 @@ async function repairStepOnlyBurn() {
     const stepsOnly = activityCalories(day.steps, 0, "");
     const burned = Number(day.burned) || 0;
     if (Math.abs(burned - stepsOnly) >= 0.05) continue;
-    const next = activityCalories(day.steps, minutes, day.exercise);
+    const next = activityCalories(day.steps, minutes, day.exercise, day.avgHr);
     if (Math.abs(next - burned) < 0.05) continue;
     if (!changed.length) state.days = state.days.slice();
     const updated = { ...day, burned: next };
@@ -2044,7 +2078,7 @@ function download(filename, text, type) {
 }
 
 function downloadLog(from, to) {
-  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
+  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Avg_HR", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
   const lines = [header.join(",")];
   const byDate = entriesByDate();
   const dayByDate = new Map();
@@ -2058,7 +2092,7 @@ function downloadLog(from, to) {
     const totals = sumEntries(entries);
     const meta = dayByDate.get(when) || {};
     const cells = [
-      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), meta.burned || 0, round1(totals.kcal), totals.protein,
+      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), avgHeartRate(meta.avgHr), meta.burned || 0, round1(totals.kcal), totals.protein,
       totals.fatUnsat, totals.fatSat, totals.carbOther, totals.sugar, totals.fiber,
       totals.fat, totals.carb,
       `${hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins)}/${VITAMINS.length}`,
@@ -2551,7 +2585,7 @@ function onInput(e) {
     render();
     return;
   }
-  if (e.target.id === "minutes" || e.target.id === "steps") { saveDayFromInputs("activity"); return; }
+  if (e.target.id === "minutes" || e.target.id === "steps" || e.target.id === "avg-hr") { saveDayFromInputs("activity"); return; }
   if (e.target.id === "burned" || e.target.id === "weight") { saveDayFromInputs(); return; }
   if (e.target.id === "food-filter") {
     draft.foodFilter = e.target.value;
@@ -2588,6 +2622,7 @@ function mergeRemoteDays(remoteDays, localDays) {
       steps: day.steps == null ? (previous.steps || 0) : day.steps,
       minutes: day.minutes == null ? (previous.minutes || 0) : day.minutes,
       weight: day.weight == null ? previous.weight : day.weight,
+      avgHr: day.avgHr == null ? previous.avgHr : day.avgHr,
     };
   });
 }
