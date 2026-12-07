@@ -1,4 +1,4 @@
-import { defaultGoals, normalizeFood, dayWeight } from "./calc.js";
+import { defaultGoals, normalizeFood, dayWeight, avgHeartRate } from "./calc.js";
 
 const LOCAL_KEY = "diet-log-basic-v1";
 const CONFIG_KEY = "diet-log-config";
@@ -149,16 +149,18 @@ async function restAll(path) {
   return { data: rows };
 }
 
-// Steps, minutes, and weight were added to days after the first phones connected. Each level drops the
-// newest column, so a database that has not run the latest schema.sql still loads and saves the rest.
+// Steps, minutes, weight, and the exercise set's average heart rate were added to days after the first phones
+// connected. Each level drops the newest column, so a database that has not run the latest schema.sql still
+// loads and saves the rest.
 const DAY_SELECTS = [
+  "person,date,exercise,burned,steps,minutes,weight,avg_hr",
   "person,date,exercise,burned,steps,minutes,weight",
   "person,date,exercise,burned,steps,minutes",
   "person,date,exercise,burned",
 ];
 
 function missingDayColumn(error) {
-  return Boolean(error) && /steps|minutes|weight|column|schema cache/i.test(error.message || "");
+  return Boolean(error) && /steps|minutes|weight|avg_hr|column|schema cache/i.test(error.message || "");
 }
 
 async function pullDays() {
@@ -202,6 +204,7 @@ export async function pullRemote(seedFoods) {
         steps: r.steps == null ? undefined : Number(r.steps) || 0,
         minutes: r.minutes == null ? undefined : Number(r.minutes) || 0,
         weight: r.weight == null ? undefined : Number(r.weight) || 0,
+        avgHr: r.avg_hr == null ? undefined : Number(r.avg_hr) || 0,
       })),
       goals: goalMap,
     },
@@ -236,8 +239,9 @@ export async function pushDay(day) {
     burned: Number(day.burned) || 0,
   };
   const activity = { ...base, steps: Number(day.steps) || 0, minutes: Number(day.minutes) || 0 };
+  const weighed = { ...activity, weight: dayWeight(day.weight) };
   let error;
-  for (const row of [{ ...activity, weight: dayWeight(day.weight) }, activity, base]) {
+  for (const row of [{ ...weighed, avg_hr: avgHeartRate(day.avgHr) }, weighed, activity, base]) {
     ({ error } = await upsert("days", [row]));
     if (!missingDayColumn(error)) break;
   }

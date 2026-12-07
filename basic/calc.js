@@ -258,6 +258,51 @@ export function mealGroups(entries) {
   return order.map((meal) => ({ meal, entries: map.get(meal), totals: sumEntries(map.get(meal)) }));
 }
 
+// Steps cost a fixed 0.024 kcal each above rest. A hard exercise set costs 4.4 kcal a minute above rest and
+// a normal one 4.1, the general strength row (5.0 MET) at about 62 kg. An easier set costs less.
+export const KCAL_PER_STEP = 0.024;
+export const KCAL_PER_MIN = 4.4;
+
+// A typed average heart rate for an exercise set, in beats per minute. Anything outside 60 to 230 means none.
+export function avgHeartRate(raw) {
+  const n = Math.round(Number(raw));
+  return Number.isFinite(n) && n >= 60 && n <= 230 ? n : 0;
+}
+
+// An exercise that is paid by its steps, such as a walk or a hike, instead of by its minutes.
+export function paidBySteps(exercise) {
+  const name = String(exercise || "").trim().toLowerCase();
+  return name.includes("walk") || name.includes("hik");
+}
+
+// Kcal a minute above rest for an exercise set. A hard session (130 or more) and a session with no heart
+// rate use the base rate. A normal session (110 to 129) uses 4.1 and an easy one (under 110) uses 3.2.
+export function effortRate(base, heartRate) {
+  const hr = Number(heartRate) || 0;
+  if (!(hr > 0) || hr >= 130) return base;
+  return Math.min(base, hr >= 110 ? 4.1 : 3.2);
+}
+
+// A walk or hike costs more than its flat-ground steps when its average heart rate runs above a usual walking
+// pulse. The uplift reaches double at 150.
+export function hillsUplift(heartRate) {
+  const hr = Number(heartRate) || 0;
+  if (!(hr > 120)) return 1;
+  return Math.min(2, 1 + (hr - 120) / 30);
+}
+
+// Calories above rest for a day: steps at the fixed rate plus the exercise minutes at their rate. A walk or
+// hike with steps is paid once, by those steps.
+export function activityCalories(steps, minutes, exercise, heartRate) {
+  const hr = avgHeartRate(heartRate);
+  const stepKcal = (Number(steps) || 0) * KCAL_PER_STEP;
+  const mins = Number(minutes) || 0;
+  const raw = mins > 0 && paidBySteps(exercise)
+    ? (stepKcal > 0 ? stepKcal * hillsUplift(hr) : mins * effortRate(KCAL_PER_MIN, hr))
+    : stepKcal + mins * effortRate(KCAL_PER_MIN, hr);
+  return raw ? round1(raw) : 0;
+}
+
 export function chartBurn(activity, resting) {
   return round1((Number(activity) || 0) + (Number(resting) || 0));
 }
@@ -457,5 +502,10 @@ export function selfTest(foods) {
     (row) => row.eaten,
   );
   check("averages skip days with no food", skipped === 200, skipped);
+  check("steps keep the fixed multiplier", activityCalories(6000, 0, "") === 144 && activityCalories(0, 0, "") === 0, activityCalories(6000, 0, ""));
+  check("heart rate keeps a pulse in beats per minute", avgHeartRate("") === 0 && avgHeartRate("135") === 135 && avgHeartRate("134.6") === 135 && avgHeartRate(59) === 0 && avgHeartRate(231) === 0 && avgHeartRate("abc") === 0, avgHeartRate("134.6"));
+  check("exercise minutes follow the average heart rate", activityCalories(0, 60, "Push", 0) === 264 && activityCalories(0, 60, "Push", 135) === 264 && activityCalories(0, 60, "Pull", 116) === 246 && activityCalories(0, 60, "Legs & Abs", 100) === 192, activityCalories(0, 60, "Pull", 116));
+  check("steps and a session add up", activityCalories(6000, 60, "Push", 130) === 408, activityCalories(6000, 60, "Push", 130));
+  check("a walk or hike is paid by its steps once", activityCalories(6000, 60, "Hiking", 0) === 144 && activityCalories(6000, 60, "Walking", 135) === 216 && activityCalories(0, 60, "Hiking", 150) === 264 && hillsUplift(200) === 2, activityCalories(6000, 60, "Walking", 135));
   return lines;
 }
