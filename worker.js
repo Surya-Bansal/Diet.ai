@@ -137,6 +137,8 @@ function thinkBrief(body) {
       fiber: clampNum(row.fiber, 500),
       vitamins: clampInt(row.vitamins, 14),
       minerals: clampInt(row.minerals, 13),
+      vitaminsOf: clampInt(row.vitaminsOf, 14) || 13,
+      mineralsOf: clampInt(row.mineralsOf, 13) || 13,
     });
   }
   return { person, rules, days };
@@ -147,7 +149,7 @@ function factSheet(brief) {
   const lines = [
     `Person: ${brief.person}`,
     `Goals: calories at or under ${brief.rules.kcalMax}, protein at least ${brief.rules.proteinMin} g, fat at or under ${brief.rules.fatMax} g, carbohydrate at or under ${brief.rules.carbMax} g, sugar under ${brief.rules.sugarMax} g, fiber at least ${brief.rules.fiberMin} g.`,
-    "Vitamins are counted out of 14. Minerals are counted out of 13.",
+    "Vitamins and minerals are counted as the number that reached their recommended daily amount.",
     `Days listed: ${brief.days.length}.`,
   ];
   for (const day of brief.days) {
@@ -159,7 +161,7 @@ function factSheet(brief) {
     const off = [];
     for (const [name, hit] of THINK_KINDS) (hit(day, brief.rules) ? on : off).push(name);
     lines.push(
-      `${day.date}: ${day.kcal} kcal, ${day.protein} g protein, ${day.fat} g fat, ${day.carb} g carbohydrate, ${day.sugar} g sugar, ${day.fiber} g fiber, vitamins ${day.vitamins} of 14, minerals ${day.minerals} of 13. On goal: ${on.join(", ") || "none"}. Off goal: ${off.join(", ") || "none"}.`,
+      `${day.date}: ${day.kcal} kcal, ${day.protein} g protein, ${day.fat} g fat, ${day.carb} g carbohydrate, ${day.sugar} g sugar, ${day.fiber} g fiber, vitamins ${day.vitamins} of ${day.vitaminsOf}, minerals ${day.minerals} of ${day.mineralsOf}. On goal: ${on.join(", ") || "none"}. Off goal: ${off.join(", ") || "none"}.`,
     );
   }
   const tally = THINK_KINDS.map(([name, hit]) => `${name} on ${logged.filter((day) => hit(day, brief.rules)).length} of ${logged.length}`);

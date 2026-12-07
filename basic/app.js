@@ -2,7 +2,7 @@ import {
   PEOPLE, MEALS, VITAMINS, MINERALS, defaultGoals, listForPerson, normalizeFood,
   scaleFood, sumEntries, hitCount, foodsText, mealGroups, orderedEntries, microValue, referenceAmount,
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
-  chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex,
+  chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, dayWeight,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -1019,6 +1019,9 @@ function exerciseBlock(meta) {
       </div>
     </div>
     <div class="field"><label class="label" for="steps">Steps</label><input class="textin" id="steps" inputmode="numeric" value="${meta.steps || ""}" placeholder="0"></div>
+    <div class="field"><label class="label" for="weight">Weight</label>
+      <div class="amount"><input id="weight" inputmode="decimal" value="${meta.weight || ""}" placeholder="0" aria-label="Weight in kilograms"><span class="unit">kg</span></div>
+    </div>
     <div class="field"><label class="label" for="burned">Calories</label><input class="textin" id="burned" inputmode="decimal" value="${meta.burned || ""}" placeholder="0">
       <p class="hint">Steps add 24 kcal per 1,000. Exercise adds about 4.4 kcal per minute, or 5.6 for hiking. Edit it if that guess is off.</p>
     </div>`;
@@ -1695,6 +1698,7 @@ function saveDayFromInputs(source) {
   const existing = state.days.find((d) => d.person === person && d.date === date) || { steps: 0, burned: 0, minutes: 0, exercise: "" };
   const steps = Number(document.getElementById("steps")?.value) || 0;
   const minutes = Number(document.getElementById("minutes")?.value) || 0;
+  const weight = dayWeight(document.getElementById("weight")?.value);
   const exercise = readExerciseName();
   let burnedText = document.getElementById("burned")?.value ?? "";
   if (source === "activity") {
@@ -1715,6 +1719,7 @@ function saveDayFromInputs(source) {
     exercise,
     minutes,
     steps,
+    weight,
     burned: Number(burnedText) || 0,
   };
   const index = state.days.findIndex((d) => d.person === person && d.date === date);
@@ -1770,7 +1775,7 @@ function download(filename, text, type) {
 }
 
 function downloadLog(from, to) {
-  const header = ["Date", "Exercise", "Steps", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
+  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
   const lines = [header.join(",")];
   const byDate = entriesByDate();
   const dayByDate = new Map();
@@ -1784,7 +1789,7 @@ function downloadLog(from, to) {
     const totals = sumEntries(entries);
     const meta = dayByDate.get(when) || {};
     const cells = [
-      when, meta.exercise || "", meta.steps || 0, meta.burned || 0, round1(totals.kcal), totals.protein,
+      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), meta.burned || 0, round1(totals.kcal), totals.protein,
       totals.fatUnsat, totals.fatSat, totals.carbOther, totals.sugar, totals.fiber,
       totals.fat, totals.carb,
       `${hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins)}/${VITAMINS.length}`,
@@ -2178,7 +2183,7 @@ function onInput(e) {
     return;
   }
   if (e.target.id === "minutes" || e.target.id === "steps") { saveDayFromInputs("activity"); return; }
-  if (e.target.id === "burned") { saveDayFromInputs(); return; }
+  if (e.target.id === "burned" || e.target.id === "weight") { saveDayFromInputs(); return; }
   if (e.target.id === "food-filter") {
     draft.foodFilter = e.target.value;
     render();
@@ -2210,13 +2215,12 @@ async function applyBundledConfig() {
 function mergeRemoteDays(remoteDays, localDays) {
   const local = new Map(localDays.map((day) => [`${day.person}|${day.date}`, day]));
   return remoteDays.map((day) => {
-    if (day.steps != null && day.minutes != null) return day;
-    const previous = local.get(`${day.person}|${day.date}`);
-    if (!previous) return { ...day, steps: day.steps || 0, minutes: day.minutes || 0 };
+    const previous = local.get(`${day.person}|${day.date}`) || {};
     return {
       ...day,
       steps: day.steps == null ? (previous.steps || 0) : day.steps,
       minutes: day.minutes == null ? (previous.minutes || 0) : day.minutes,
+      weight: day.weight == null ? previous.weight : day.weight,
     };
   });
 }

@@ -108,6 +108,12 @@ export function round1(n) {
   return Math.round((Number(n) || 0) * 10) / 10;
 }
 
+// A typed body weight in kilograms. Anything that is not a positive number means none was recorded.
+export function dayWeight(raw) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function fromLabelTotals(src) {
   const fat = Number(src.fat) || 0;
   const satKnown = src.sat !== null && src.sat !== undefined && src.sat !== "";

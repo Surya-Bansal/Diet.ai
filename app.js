@@ -2044,7 +2044,7 @@ function download(filename, text, type) {
 }
 
 function downloadLog(from, to) {
-  const header = ["Date", "Exercise", "Steps", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
+  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
   const lines = [header.join(",")];
   const byDate = entriesByDate();
   const dayByDate = new Map();
@@ -2058,7 +2058,7 @@ function downloadLog(from, to) {
     const totals = sumEntries(entries);
     const meta = dayByDate.get(when) || {};
     const cells = [
-      when, meta.exercise || "", meta.steps || 0, meta.burned || 0, round1(totals.kcal), totals.protein,
+      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), meta.burned || 0, round1(totals.kcal), totals.protein,
       totals.fatUnsat, totals.fatSat, totals.carbOther, totals.sugar, totals.fiber,
       totals.fat, totals.carb,
       `${hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins)}/${VITAMINS.length}`,
