@@ -1,6 +1,6 @@
 import {
   PEOPLE, MEALS, VITAMINS, MINERALS, defaultGoals, listForPerson, normalizeFood,
-  scaleFood, sumEntries, foodsText, mealGroups, orderedEntries, microValue, referenceAmount,
+  scaleFood, sumEntries, hitCount, foodsText, mealGroups, orderedEntries, microValue, referenceAmount,
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
   recommendedFor, HARMFUL, targetZone, limitZone, fillLine, ringPercent, recommendedHits, sugarIdeal, satFatLines,
@@ -337,7 +337,7 @@ function todayView() {
   const g = goals();
   const meta = dayMeta();
   const groups = mealGroups(entries);
-  const { vit, vitTotal, min, minTotal } = microHits(totals);
+  const { vit, min } = microHits(totals, g);
   const supp = supplementScore();
   const head = groups.map((group) => `<th>${esc(group.meal)}</th>`).join("");
   const row = (label, pick) => {
@@ -366,7 +366,7 @@ function todayView() {
   const ringStat = (value, name, zone, target) => `
       <div class="stat pie-stat"><div><b>${fmt(value)} g</b><em>${name}</em><em>of&nbsp;${fmt(target)}&nbsp;g</em></div>${targetRing(zone, targetShare(value, target), `${name} ${fmt(value)} of ${fmt(target)} grams`)}</div>`;
   const listStat = (key, name, hit, total) => `
-      <button type="button" class="link-stat" data-micro-open="${key}" aria-label="${name} ${hit} of ${total} at the recommended amount. Open the vitamin and mineral charts"><span><b>${hit} / ${total}</b><em>${name}</em></span><span class="stat-expand">${magnifierIcon()}</span></button>`;
+      <button type="button" class="link-stat" data-micro-open="${key}" aria-label="${name} ${hit} of ${total} above your minimum. Open the vitamin and mineral charts"><span><b>${hit} / ${total}</b><em>${name}</em></span><span class="stat-expand">${magnifierIcon()}</span></button>`;
   return `
     <div class="top">
       <div>
@@ -389,7 +389,7 @@ function todayView() {
       ${ringStat(totals.sugar, "Sugar", limitZone(totals.sugar, { ideal: sugarIdeal(g.kcal), limit: g.sugarMax }), g.sugarMax)}
       ${ringStat(totals.fiber, "Fiber", targetZone(totals.fiber, fiberLines), fiberTarget)}
       ${ringStat(totals.fatSat, "Sat fat", limitZone(totals.fatSat, satFat), satFat.limit)}
-      <div class="stat stack-stat">${listStat("vitamins", "Vitamins", vit, vitTotal)}${listStat("minerals", "Minerals", min, minTotal)}</div>
+      <div class="stat stack-stat">${listStat("vitamins", "Vitamins", vit, VITAMINS.length)}${listStat("minerals", "Minerals", min, MINERALS.length)}</div>
     </div>
     ${matrix}
     <p class="foods"><strong>Foods · </strong>${entries.length ? esc(foodsText(entries)) : "Nothing logged yet."}</p>
@@ -643,8 +643,16 @@ function magnifierButton(attrs = 'id="chart-expand" aria-label="Open landscape c
   return `<button type="button" class="iconbtn" ${attrs}>${magnifierIcon()}</button>`;
 }
 
-// How many vitamins and minerals reached the recommended amount, out of the ones that have one.
-function microHits(totals) {
+// Vitamins and minerals above the saved minimums. The Record tiles, Think and the CSV count this way.
+function microHits(totals, g = goals()) {
+  return {
+    vit: hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins),
+    min: hitCount(totals, MINERALS.map(([k]) => k), g.minerals),
+  };
+}
+
+// The same count against the recommended amounts, shown inside the popup.
+function microRecommended(totals) {
   const recommended = recommendedFor(person);
   const vit = recommendedHits(totals, VITAMINS, recommended);
   const min = recommendedHits(totals, MINERALS, recommended);
@@ -685,7 +693,8 @@ function microPop() {
   const totals = sumEntries(dayEntries());
   const g = goals();
   const recommended = recommendedFor(person);
-  const { vit, vitTotal, min, minTotal } = microHits(totals);
+  const { vit, min } = microHits(totals, g);
+  const goal = microRecommended(totals);
   const section = (id, title, list, minimums) => `
         <h2 id="${id}">${title}</h2>
         <div class="micro-grid">${list.map(([key, label, unit]) => {
@@ -703,7 +712,7 @@ function microPop() {
     <div class="chart-pop" id="micro-pop">
       <div class="chart-pop-stage micro-stage">
         <div class="chart-pop-head">
-          <div class="micro-title"><b>${esc(formatDate(date))} · ${esc(personName())}</b><span>${vit} of ${vitTotal} vitamins and ${min} of ${minTotal} minerals at the recommended amount</span></div>
+          <div class="micro-title"><b>${esc(formatDate(date))} · ${esc(personName())}</b><span>Above minimum: vitamins ${vit}/${VITAMINS.length}, minerals ${min}/${MINERALS.length}</span><span>At recommended: vitamins ${goal.vit}/${goal.vitTotal}, minerals ${goal.min}/${goal.minTotal}</span></div>
           <button type="button" class="textbtn" id="micro-close">Close</button>
         </div>
         <div class="micro-body">
@@ -1594,23 +1603,18 @@ function captureFoodForm() {
 
 function thinkWindow() {
   const g = goals();
-  const recommended = recommendedFor(person);
   const byDate = entriesByDate();
   const dates = logChartDates([...byDate.keys()].sort(), { end: todayISO(), count: 7 });
   const rows = dates.map((iso) => {
     const entries = byDate.get(iso);
     if (!entries) return { date: iso, logged: false };
     const totals = sumEntries(entries);
-    const vit = recommendedHits(totals, VITAMINS, recommended);
-    const min = recommendedHits(totals, MINERALS, recommended);
     return {
       date: iso,
       logged: true,
       totals,
-      vitamins: vit.hit,
-      vitaminsOf: vit.total,
-      minerals: min.hit,
-      mineralsOf: min.total,
+      vitamins: hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins),
+      minerals: hitCount(totals, MINERALS.map(([k]) => k), g.minerals),
     };
   });
   return { g, rows };
@@ -1637,9 +1641,7 @@ function thinkPayload(pack) {
       sugar: round1(row.totals.sugar),
       fiber: round1(row.totals.fiber),
       vitamins: row.vitamins,
-      vitaminsOf: row.vitaminsOf,
       minerals: row.minerals,
-      mineralsOf: row.mineralsOf,
     } : { date: row.date, logged: false }),
   };
 }
@@ -1664,7 +1666,7 @@ function thinkView() {
   }).join("");
   const today = pack.rows.find((row) => row.date === todayISO());
   const todayLine = today?.logged
-    ? `${kcal(today.totals.kcal)} kcal · ${fmt(today.totals.protein)} g protein · ${fmt(today.totals.fat)} g fat · ${fmt(today.totals.carb)} g carbohydrate · ${fmt(today.totals.sugar)} g sugar · ${fmt(today.totals.fiber)} g fiber · vitamins ${today.vitamins}/${today.vitaminsOf} · minerals ${today.minerals}/${today.mineralsOf}`
+    ? `${kcal(today.totals.kcal)} kcal · ${fmt(today.totals.protein)} g protein · ${fmt(today.totals.fat)} g fat · ${fmt(today.totals.carb)} g carbohydrate · ${fmt(today.totals.sugar)} g sugar · ${fmt(today.totals.fiber)} g fiber · vitamins ${today.vitamins}/${VITAMINS.length} · minerals ${today.minerals}/${MINERALS.length}`
     : "No food logged.";
   const emptyDays = pack.rows.length - logged.length;
   const gapNote = logged.length
@@ -2195,19 +2197,17 @@ function downloadLog(from, to) {
     if (day.person === person) dayByDate.set(day.date, day);
   }
   const rows = [...new Set([...byDate.keys(), ...dayByDate.keys()])].sort().filter((when) => (!from || when >= from) && (!to || when <= to));
-  const recommended = recommendedFor(person);
+  const g = state.goals[person] || defaultGoals()[person];
   for (const when of rows) {
     const entries = byDate.get(when) || [];
     const totals = sumEntries(entries);
     const meta = dayByDate.get(when) || {};
-    const vit = recommendedHits(totals, VITAMINS, recommended);
-    const min = recommendedHits(totals, MINERALS, recommended);
     const cells = [
       when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), meta.burned || 0, round1(totals.kcal), totals.protein,
       totals.fatUnsat, totals.fatSat, totals.carbOther, totals.sugar, totals.fiber,
       totals.fat, totals.carb,
-      `${vit.hit}/${vit.total}`,
-      `${min.hit}/${min.total}`,
+      `${hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins)}/${VITAMINS.length}`,
+      `${hitCount(totals, MINERALS.map(([k]) => k), g.minerals)}/${MINERALS.length}`,
       foodsText(entries),
     ];
     lines.push(cells.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","));
