@@ -1232,6 +1232,10 @@ function goalsView() {
       ${goalInput("fiberMin", "Fiber minimum", g.fiberMin)}
     </div>
     ${exerciseEditor()}
+    <div class="pair">
+      ${goalInput("restingBurn", "Resting burn, kcal a day", g.restingBurn)}
+    </div>
+    <p class="hint">The Log chart adds the resting burn to each day's activity. A DEXA report or a BMR calculator gives the figure.</p>
     <p class="hint">A vitamin or mineral counts when today's foods clear the minimum. Empty cells on a food do not count.</p>
     <details><summary>Vitamin minimums (${VITAMINS.length})</summary>${nutrient(VITAMINS, "vitamins")}</details>
     <details><summary>Mineral minimums (${MINERALS.length})</summary>${nutrient(MINERALS, "minerals")}</details>
