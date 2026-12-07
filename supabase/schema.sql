@@ -22,6 +22,7 @@ create table if not exists days (
   steps numeric default 0,
   minutes numeric default 0,
   weight numeric default 0,
+  avg_hr numeric default 0,
   primary key (person, date)
 );
 
@@ -53,5 +54,6 @@ grant select, insert, update, delete on public.goals to anon, authenticated, ser
 alter table days add column if not exists steps numeric default 0;
 alter table days add column if not exists minutes numeric default 0;
 alter table days add column if not exists weight numeric default 0;
+alter table days add column if not exists avg_hr numeric default 0;
 
 notify pgrst, 'reload schema';

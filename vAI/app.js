@@ -4,6 +4,7 @@ import {
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
   recommendedFor, HARMFUL, targetZone, limitZone, fillLine, ringPercent, recommendedHits, sugarIdeal, satFatLines,
+  activityCalories, avgHeartRate,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -94,25 +95,8 @@ function dayEntries() {
   return state.entries.filter((e) => e.person === person && e.date === date);
 }
 
-const KCAL_PER_STEP = 0.024;
-// Net kcal per minute above rest at 63.5 kg. Strength is 5.0 MET, hiking is 6.0 MET.
-const KCAL_PER_MIN = 4.4;
-const HIKE_KCAL_PER_MIN = 5.6;
-
-function kcalPerMinute(exercise) {
-  const name = String(exercise || "").trim().toLowerCase();
-  if (name.includes("hik")) return HIKE_KCAL_PER_MIN;
-  return KCAL_PER_MIN;
-}
-
-function activityCalories(steps, minutes, exercise) {
-  const raw = (Number(steps) || 0) * KCAL_PER_STEP + (Number(minutes) || 0) * kcalPerMinute(exercise);
-  if (!raw) return 0;
-  return round1(raw);
-}
-
 function dayMeta() {
-  return state.days.find((d) => d.person === person && d.date === date) || { exercise: "", burned: 0, steps: 0, minutes: 0 };
+  return state.days.find((d) => d.person === person && d.date === date) || { exercise: "", burned: 0, steps: 0, minutes: 0, avgHr: 0 };
 }
 
 function exerciseSets() {
@@ -371,7 +355,7 @@ function todayView() {
     <div class="top">
       <div>
         <h1>Record</h1>
-        <p class="sub">${esc(formatDate(date))}${meta.exercise ? ` · ${esc(meta.exercise)}` : ""}${meta.minutes ? ` · ${fmt(meta.minutes)} min` : ""}${meta.steps ? ` · ${Number(meta.steps).toLocaleString("en-US")} steps` : ""} · ${kcal(meta.burned)} kcal burned</p>
+        <p class="sub">${esc(formatDate(date))}${meta.exercise ? ` · ${esc(meta.exercise)}` : ""}${meta.minutes ? ` · ${fmt(meta.minutes)} min` : ""}${meta.avgHr ? ` · avg HR ${meta.avgHr}` : ""}${meta.steps ? ` · ${Number(meta.steps).toLocaleString("en-US")} steps` : ""} · ${kcal(meta.burned)} kcal burned</p>
       </div>
       <select class="who" id="person">${PEOPLE.map((p) => `<option value="${p.id}" ${p.id === person ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
     </div>
@@ -1111,7 +1095,7 @@ function exerciseEditor() {
     </div>`).join("");
   return `
     <h2>Exercise sets</h2>
-    <p class="hint">These are the choices on Record. A name containing "hik" uses the hiking calorie rate. Any other name uses the gym rate.</p>
+    <p class="hint">These are the choices on Record. A name containing "walk" or "hik" is paid by its steps, and its average heart rate adds for hills. Any other name uses the gym rate, which an easy average heart rate lowers.</p>
     <div class="card">${rows || `<p class="hint">None yet.</p>`}
       <div class="field"><label class="label" for="exercise-add-name">Add</label><input class="textin" id="exercise-add-name" placeholder="Legs"></div>
       <button class="btn secondary" type="button" id="exercise-add">Add exercise</button>
@@ -1135,12 +1119,15 @@ function exerciseBlock(meta) {
         <input class="textin" id="minutes" inputmode="numeric" value="${meta.minutes || ""}" placeholder="Minutes" aria-label="Exercise minutes">
       </div>
     </div>
-    <div class="field"><label class="label" for="steps">Steps</label><input class="textin" id="steps" inputmode="numeric" value="${meta.steps || ""}" placeholder="0"></div>
+    <div class="pair">
+      <div class="field"><label class="label" for="avg-hr">Avg heart rate</label><input class="textin" id="avg-hr" inputmode="numeric" value="${meta.avgHr || ""}" placeholder="Optional" aria-label="Average heart rate of the exercise set"></div>
+      <div class="field"><label class="label" for="steps">Steps</label><input class="textin" id="steps" inputmode="numeric" value="${meta.steps || ""}" placeholder="0"></div>
+    </div>
     <div class="field"><label class="label" for="weight">Weight</label>
       <div class="amount"><input id="weight" inputmode="decimal" value="${meta.weight || ""}" placeholder="0" aria-label="Weight in kilograms"><span class="unit">kg</span></div>
     </div>
     <div class="field"><label class="label" for="burned">Calories</label><input class="textin" id="burned" inputmode="decimal" value="${meta.burned || ""}" placeholder="0">
-      <p class="hint">Steps add 24 kcal per 1,000. Exercise adds about 4.4 kcal per minute, or 5.6 for hiking. Edit it if that guess is off.</p>
+      <p class="hint">Steps add 24 kcal per 1,000. An exercise adds 4.4 kcal a minute, and its average heart rate lowers that to 3.8 (110 to 129) or 3.2 (under 110). A walk or hike is paid by its steps, and a pulse above 120 adds for hills. Edit the number if the guess is off.</p>
     </div>`;
 }
 
@@ -1543,6 +1530,10 @@ function goalsView() {
       ${goalInput("fiberMin", "Fiber minimum", g.fiberMin)}
     </div>
     ${exerciseEditor()}
+    <div class="pair">
+      ${goalInput("restingBurn", "Resting burn, kcal a day", g.restingBurn)}
+    </div>
+    <p class="hint">The Log chart adds the resting burn to each day's activity. A DEXA report or a BMR calculator gives the figure.</p>
     <p class="hint">A vitamin or mineral counts when today's foods clear the minimum. Empty cells on a food do not count.</p>
     <details><summary>Vitamin minimums (${VITAMINS.length})</summary>${nutrient(VITAMINS, "vitamins")}</details>
     <details><summary>Mineral minimums (${MINERALS.length})</summary>${nutrient(MINERALS, "minerals")}</details>
@@ -2113,15 +2104,16 @@ function saveDayFromInputs(source) {
   const steps = Number(document.getElementById("steps")?.value) || 0;
   const minutes = Number(document.getElementById("minutes")?.value) || 0;
   const weight = dayWeight(document.getElementById("weight")?.value);
+  const avgHr = avgHeartRate(document.getElementById("avg-hr")?.value);
   const exercise = readExerciseName();
   let burnedText = document.getElementById("burned")?.value ?? "";
   if (source === "activity") {
-    const previous = activityCalories(existing.steps, existing.minutes, existing.exercise);
+    const previous = activityCalories(existing.steps, existing.minutes, existing.exercise, existing.avgHr);
     const stepsOnly = activityCalories(existing.steps, 0, "");
     const following = matchesCalorieGuess(burnedText, previous)
       || ((Number(existing.minutes) || 0) > 0 && matchesCalorieGuess(burnedText, stepsOnly));
     if (following) {
-      const next = activityCalories(steps, minutes, exercise);
+      const next = activityCalories(steps, minutes, exercise, avgHr);
       burnedText = next ? String(next) : "";
       const box = document.getElementById("burned");
       if (box) box.value = burnedText;
@@ -2134,6 +2126,7 @@ function saveDayFromInputs(source) {
     minutes,
     steps,
     weight,
+    avgHr,
     burned: Number(burnedText) || 0,
   };
   const index = state.days.findIndex((d) => d.person === person && d.date === date);
@@ -2152,7 +2145,7 @@ async function repairStepOnlyBurn() {
     const stepsOnly = activityCalories(day.steps, 0, "");
     const burned = Number(day.burned) || 0;
     if (Math.abs(burned - stepsOnly) >= 0.05) continue;
-    const next = activityCalories(day.steps, minutes, day.exercise);
+    const next = activityCalories(day.steps, minutes, day.exercise, day.avgHr);
     if (Math.abs(next - burned) < 0.05) continue;
     if (!changed.length) state.days = state.days.slice();
     const updated = { ...day, burned: next };
@@ -2189,7 +2182,7 @@ function download(filename, text, type) {
 }
 
 function downloadLog(from, to) {
-  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
+  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Avg_HR", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
   const lines = [header.join(",")];
   const byDate = entriesByDate();
   const dayByDate = new Map();
@@ -2203,7 +2196,7 @@ function downloadLog(from, to) {
     const totals = sumEntries(entries);
     const meta = dayByDate.get(when) || {};
     const cells = [
-      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), meta.burned || 0, round1(totals.kcal), totals.protein,
+      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), avgHeartRate(meta.avgHr), meta.burned || 0, round1(totals.kcal), totals.protein,
       totals.fatUnsat, totals.fatSat, totals.carbOther, totals.sugar, totals.fiber,
       totals.fat, totals.carb,
       `${hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins)}/${VITAMINS.length}`,
@@ -2737,7 +2730,7 @@ function onInput(e) {
     render();
     return;
   }
-  if (e.target.id === "minutes" || e.target.id === "steps") { saveDayFromInputs("activity"); return; }
+  if (e.target.id === "minutes" || e.target.id === "steps" || e.target.id === "avg-hr") { saveDayFromInputs("activity"); return; }
   if (e.target.id === "burned" || e.target.id === "weight") { saveDayFromInputs(); return; }
   if (e.target.id === "food-filter") {
     draft.foodFilter = e.target.value;
@@ -2774,6 +2767,7 @@ function mergeRemoteDays(remoteDays, localDays) {
       steps: day.steps == null ? (previous.steps || 0) : day.steps,
       minutes: day.minutes == null ? (previous.minutes || 0) : day.minutes,
       weight: day.weight == null ? previous.weight : day.weight,
+      avgHr: day.avgHr == null ? previous.avgHr : day.avgHr,
     };
   });
 }
