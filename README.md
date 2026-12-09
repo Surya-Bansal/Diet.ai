@@ -1,2 +1,3 @@
 # Diet.ai
-Custom dumb diet recorder app
+Custom diet recorder app
+https://mydietlog.com/
