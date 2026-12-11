@@ -3,12 +3,12 @@ import {
   scaleFood, sumEntries, hitCount, foodsText, mealGroups, orderedEntries, microValue, referenceAmount,
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, dayWeight,
-  activityCalories, avgHeartRate,
+  activityCalories, avgHeartRate, dayUncounted, foodCounted,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
   loadLocal, saveLocal, loadConfig, saveConfig, pullRemote, pushFood, pushEntry,
-  removeEntryRemote, removeFoodRemote, pushDay, pushGoals, resetClient,
+  removeEntryRemote, removeFoodRemote, pushDay, pushGoals, resetClient, loadUnsentDays, saveUnsentDays,
 } from "./store.js";
 import foodsSeed from "./data/foods.json" with { type: "json" };
 import dishesData from "./data/dishes.json" with { type: "json" };
@@ -84,7 +84,7 @@ function dayEntries() {
 }
 
 function dayMeta() {
-  return state.days.find((d) => d.person === person && d.date === date) || { exercise: "", burned: 0, steps: 0, minutes: 0, avgHr: 0 };
+  return state.days.find((d) => d.person === person && d.date === date) || { exercise: "", burned: 0, steps: 0, minutes: 0, avgHr: 0, uncounted: "" };
 }
 
 function exerciseSets() {
@@ -102,6 +102,7 @@ let stateVersion = 0;
 let saveTimer = 0;
 let dayTimer = 0;
 let pendingDay = null;
+let unsentDays = loadUnsentDays();
 let pulling = false;
 let lastPull = 0;
 
@@ -129,12 +130,29 @@ function queueDayPush(day) {
   dayTimer = setTimeout(flushDayPush, 400);
 }
 
-function flushDayPush() {
+async function flushDayPush() {
   clearTimeout(dayTimer);
   dayTimer = 0;
   const day = pendingDay;
   pendingDay = null;
-  if (day) cloud(() => pushDay(day));
+  if (day) await cloud(() => pushDayTracked(day));
+}
+
+// Sends a day row and keeps a list of the days whose mark has not reached the database yet, because it has
+// no uncounted column or the send failed. The list is sent again at the next sync.
+async function pushDayTracked(day) {
+  const key = `${day.person}|${day.date}`;
+  const wanted = Boolean(day.uncounted) || unsentDays.includes(key);
+  let sent = false;
+  try {
+    sent = (await pushDay(day)).uncounted;
+  } finally {
+    const next = wanted && !sent ? [...new Set([...unsentDays, key])] : unsentDays.filter((item) => item !== key);
+    if (next.join("|") !== unsentDays.join("|")) {
+      unsentDays = next;
+      saveUnsentDays(next);
+    }
+  }
 }
 
 function flushPending() {
@@ -335,6 +353,7 @@ function todayView() {
     </div>
     ${banner()}
     <div class="field"><label class="label" for="date">Date</label><input class="textin" id="date" type="date" value="${esc(date)}"></div>
+    ${uncountedBlock(meta)}
     ${exerciseBlock(meta)}
     <div class="card">
       <div class="metric"><div class="name">Calories</div><div class="val">${kcal(totals.kcal)} <span>of ${kcal(g.kcal)}</span></div>${bar(totals.kcal, g.kcal, "var(--copper)", true)}</div>
@@ -554,7 +573,7 @@ function logChartSvg(rows, goal, { wide = false } = {}) {
     const segments = [];
     let current = [];
     rows.forEach((row, index) => {
-      if (row.gap) {
+      if (row.gap || (key === "eaten" && row.uncounted)) {
         if (current.length) segments.push(current);
         current = [];
         return;
@@ -573,13 +592,17 @@ function logChartSvg(rows, goal, { wide = false } = {}) {
     }).join("");
     return paths + dots;
   };
+  // An uncounted day keeps a grey ring at the food that was logged and a grey tick on the axis.
+  const marks = rows.map((row, index) => (row.uncounted && !row.gap
+    ? `<circle cx="${x(index).toFixed(1)}" cy="${y(row.eaten).toFixed(1)}" r="${wide ? 5 : 3.6}" fill="none" stroke="#8a9286" stroke-width="1.6" pointer-events="none"></circle><rect x="${(x(index) - 3).toFixed(1)}" y="${H - B + 2}" width="6" height="3" rx="1" fill="#8a9286"></rect>`
+    : "")).join("");
   const plot = W - L - R;
   const guide = wide
     ? `<line id="chart-land-guide" x1="${L}" y1="${T}" x2="${L}" y2="${H - B}" stroke="#f4f1e8" stroke-width="1.2" opacity="0" pointer-events="none"></line><rect x="${L}" y="${T}" width="${plot}" height="${H - T - B}" fill="transparent"></rect>`
     : "";
   const id = wide ? ` id="chart-land-svg"` : "";
   const data = wide ? ` data-left="${L}" data-plot="${plot}" data-count="${rows.length}"` : "";
-  return `<svg class="chart${wide ? " land" : ""}"${id}${data} viewBox="0 0 ${W} ${H}" role="img" aria-label="Eaten, burned, and calorie goal">${grids}${labels}${goalLine}${series("burn", "#b7c7a4")}${series("eaten", "#e0a15c")}${guide}</svg>`;
+  return `<svg class="chart${wide ? " land" : ""}"${id}${data} viewBox="0 0 ${W} ${H}" role="img" aria-label="Eaten, burned, and calorie goal">${grids}${labels}${goalLine}${series("burn", "#b7c7a4")}${series("eaten", "#e0a15c")}${marks}${guide}</svg>`;
 }
 
 function goalDonut(hit, total) {
@@ -603,12 +626,16 @@ function logVisual(byDate, loggedAsc) {
   const calendar = logChartDates(loggedAsc, { custom: logRangeCustom, from: logFrom, to: logTo, end: todayISO() });
   const rows = calendar.map((iso) => {
     const entries = byDate.get(iso);
-    if (!entries) return { date: iso, gap: true };
+    if (!entries) return { date: iso, gap: true, uncounted: "" };
     const totals = sumEntries(entries);
-    return { date: iso, gap: false, totals, eaten: totals.kcal, burn: chartBurn(activityBurn(iso), rest) };
+    const day = state.days.find((item) => item.person === person && item.date === iso);
+    return { date: iso, gap: false, uncounted: dayUncounted(day?.uncounted), totals, eaten: totals.kcal, burn: chartBurn(activityBurn(iso), rest) };
   });
   chartRows = rows;
   const logged = rows.filter((row) => !row.gap);
+  // Food averages read the counted days. An uncounted day keeps its place in the burned average.
+  const counted = logged.filter(foodCounted);
+  const anyUncounted = logged.some((row) => row.uncounted);
   const rangeHint = logRangeCustom
     ? "This chart uses Start and End."
     : "Last 7 days. Change Start or End to chart that range.";
@@ -625,7 +652,8 @@ function logVisual(byDate, loggedAsc) {
         <p class="hint">${esc(rangeHint + burnHint)} These days have no food, so there is no average.</p>
       </div>`;
   }
-  const mean = (pick) => meanLogged(rows, pick);
+  const mean = (pick) => meanLogged(counted, pick);
+  const meanBurn = meanLogged(logged, (row) => row.burn);
   const limitBar = (value, limit, color, mode) => {
     const amount = Number(value) || 0;
     const cap = Number(limit) || 0;
@@ -635,35 +663,37 @@ function logVisual(byDate, loggedAsc) {
   };
   const averages = [
     ["Calories", `${kcal(mean((row) => row.eaten))}`, `of ${kcal(g.kcal)}`, limitBar(mean((row) => row.eaten), g.kcal, "var(--copper)", "max")],
-    ["Burned", `${kcal(mean((row) => row.burn))}`, rest > 0 ? "with resting" : "activity", limitBar(mean((row) => row.burn), g.kcal, "var(--sage)", "show")],
+    ["Burned", `${kcal(meanBurn)}`, rest > 0 ? "with resting" : "activity", limitBar(meanBurn, g.kcal, "var(--sage)", "show")],
     ["Protein", `${fmt(mean((row) => row.totals.protein))} g`, `of ${fmt(g.protein)} g`, limitBar(mean((row) => row.totals.protein), g.protein, "var(--sage)", "min")],
     ["Fat", `${fmt(mean((row) => row.totals.fat))} g`, `of ${fmt(g.fatMax)} g max`, limitBar(mean((row) => row.totals.fat), g.fatMax, "var(--wheat)", "max")],
     ["Carbs", `${fmt(mean((row) => row.totals.carb))} g`, `of ${fmt(g.carbMax)} g max`, limitBar(mean((row) => row.totals.carb), g.carbMax, "var(--sage)", "max")],
     ["Sugar", `${fmt(mean((row) => row.totals.sugar))} g`, `under ${fmt(g.sugarMax)} g`, limitBar(mean((row) => row.totals.sugar), g.sugarMax, "var(--copper)", "under")],
     ["Fiber", `${fmt(mean((row) => row.totals.fiber))} g`, `of ${fmt(g.fiberMin)} g`, limitBar(mean((row) => row.totals.fiber), g.fiberMin, "var(--sage)", "min")],
-  ].map(([name, value, note, barHtml]) => `<div class="metric"><div class="name">${name}</div><div class="val">${value} <span>${note}</span></div>${barHtml}</div>`).join("");
-  const pies = [
+  ].filter((row) => counted.length || row[0] === "Burned").map(([name, value, note, barHtml]) => `<div class="metric"><div class="name">${name}</div><div class="val">${value} <span>${note}</span></div>${barHtml}</div>`).join("");
+  const pieKinds = [
     ["kcal", "Calories", "at or under the calorie goal", "over the calorie goal"],
     ["protein", "Protein", "at the protein minimum", "under the protein minimum"],
     ["fat", "Fat", "at or under the fat maximum", "over the fat maximum"],
     ["carb", "Carbs", "at or under the carb maximum", "over the carb maximum"],
     ["sugar", "Sugar", "under the sugar maximum", "at or over the sugar maximum"],
     ["fiber", "Fiber", "at the fiber minimum", "under the fiber minimum"],
-  ].map(([kind, name, yes, no]) => {
-    const hit = logged.filter((row) => onGoal(kind, row.totals, g)).length;
-    return `<div class="pie">${goalDonut(hit, logged.length)}<b>${name}</b><span>${hit} days ${yes}</span><span>${logged.length - hit} days ${no}</span></div>`;
-  }).join("");
+  ];
+  // A range where every day with food is uncounted has no day for the goal pies.
+  const pies = counted.length ? pieKinds.map(([kind, name, yes, no]) => {
+    const hit = counted.filter((row) => onGoal(kind, row.totals, g)).length;
+    return `<div class="pie">${goalDonut(hit, counted.length)}<b>${name}</b><span>${hit} days ${yes}</span><span>${counted.length - hit} days ${no}</span></div>`;
+  }).join("") : "";
   return `
     <h2>Calories</h2>
     <div class="card">
       <div class="legend-row"><span><i style="background:#e0a15c"></i>Eaten</span><span><i style="background:#b7c7a4"></i>Burned</span><span><i class="dash"></i>Goal ${kcal(g.kcal)}</span>${magnifierButton()}</div>
       ${logChartSvg(rows, g.kcal)}
-      <p class="hint">${esc(rangeHint + burnHint)} Days with no food are left out of the averages.</p>
+      <p class="hint">${esc(rangeHint + burnHint)} ${!counted.length ? "Every day with food here is uncounted, so there is no food average." : anyUncounted ? "Days with no food and uncounted days are left out of the food averages." : "Days with no food are left out of the averages."}</p>
       ${averages}
     </div>
-    <h2>Days on goal</h2>
+    ${pies ? `<h2>Days on goal</h2>
     <div class="pie-grid">${pies}</div>
-    <p class="hint">Sage met the goal. Coral missed it. A day with no food is left out.</p>`;
+    <p class="hint">Sage met the goal. Coral missed it. ${anyUncounted ? "A day with no food or an uncounted day is left out." : "A day with no food is left out."}</p>` : ""}`;
 }
 
 function landscapePop() {
@@ -852,11 +882,17 @@ function onChartPointer(e) {
 
 function dayButton(d, entries) {
   const t = sumEntries(entries);
-  return `<button type="button" class="dayrow" data-date="${esc(d)}"><b>${esc(formatDate(d))}</b><span>${kcal(t.kcal)} kcal · ${fmt(t.protein)} g protein · ${fmt(t.fat)} g fat · ${fmt(t.carb)} g carbs</span></button>`;
+  const day = state.days.find((item) => item.person === person && item.date === d);
+  const tag = dayUncounted(day?.uncounted) ? `<em class="tag-uncounted">uncounted</em>` : "";
+  return `<button type="button" class="dayrow" data-date="${esc(d)}"><b>${esc(formatDate(d))}${tag}</b><span>${kcal(t.kcal)} kcal · ${fmt(t.protein)} g protein · ${fmt(t.fat)} g fat · ${fmt(t.carb)} g carbs</span></button>`;
 }
 
 function logView() {
   const byDate = entriesByDate();
+  // A marked day shows in the chart and the list even when it holds no food.
+  for (const day of state.days) {
+    if (day.person === person && dayUncounted(day.uncounted) && !byDate.has(day.date)) byDate.set(day.date, []);
+  }
   const dates = [...byDate.keys()].sort().reverse();
   const loggedAsc = [...dates].reverse();
   if (dates.length) {
@@ -983,6 +1019,32 @@ function exerciseEditor() {
       <div class="field"><label class="label" for="exercise-add-name">Add</label><input class="textin" id="exercise-add-name" placeholder="Legs"></div>
       <button class="btn secondary" type="button" id="exercise-add">Add exercise</button>
     </div>`;
+}
+
+// The day's mark on Record. A marked day says why its food is left out and offers to count it again. An
+// unmarked day offers the whole day, and the rest of today when the date is today.
+function uncountedBlock(meta) {
+  const mark = dayUncounted(meta.uncounted);
+  if (mark) {
+    return `<p class="day-note" id="uncounted-note"><b>Uncounted day</b> · ${mark === "rest" ? "the rest of this day" : "the whole day"}. Its food is left out of your averages. <button type="button" class="textbtn" id="uncounted-clear">Count this day</button></p>`;
+  }
+  return `<div class="uncounted-pair">
+      <button class="btn secondary" type="button" id="uncounted-day">Whole day uncounted</button>
+      ${date === todayISO() ? `<button class="btn secondary" type="button" id="uncounted-rest">Rest of today uncounted</button>` : ""}
+    </div>`;
+}
+
+// Sets or clears the day's mark on its day record and sends it.
+function saveDayMark(mark) {
+  const index = state.days.findIndex((d) => d.person === person && d.date === date);
+  const existing = state.days[index]
+    || { person, date, exercise: "", burned: 0, steps: 0, minutes: 0, weight: 0, avgHr: 0 };
+  const day = { ...existing, uncounted: mark };
+  if (index >= 0) state.days[index] = day;
+  else state.days.push(day);
+  persist();
+  queueDayPush(day);
+  render();
 }
 
 function exerciseBlock(meta) {
@@ -1706,6 +1768,7 @@ function saveDayFromInputs(source) {
     }
   }
   const day = {
+    ...existing,
     person,
     date,
     exercise,
@@ -1768,7 +1831,7 @@ function download(filename, text, type) {
 }
 
 function downloadLog(from, to) {
-  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Avg_HR", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
+  const header = ["Date", "Exercise", "Steps", "Weight_kg", "Avg_HR", "Uncounted", "Cal_burned", "Calories", "Protein", "Fat_unsat", "Fat_sat", "Carb_other", "Sugar", "Fibre", "Fat", "Carbohydrate", "Vitamins", "Minerals", "Foods"];
   const lines = [header.join(",")];
   const byDate = entriesByDate();
   const dayByDate = new Map();
@@ -1782,7 +1845,7 @@ function downloadLog(from, to) {
     const totals = sumEntries(entries);
     const meta = dayByDate.get(when) || {};
     const cells = [
-      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), avgHeartRate(meta.avgHr), meta.burned || 0, round1(totals.kcal), totals.protein,
+      when, meta.exercise || "", meta.steps || 0, dayWeight(meta.weight), avgHeartRate(meta.avgHr), dayUncounted(meta.uncounted), meta.burned || 0, round1(totals.kcal), totals.protein,
       totals.fatUnsat, totals.fatSat, totals.carbOther, totals.sugar, totals.fiber,
       totals.fat, totals.carb,
       `${hitCount(totals, VITAMINS.map(([k]) => k), g.vitamins)}/${VITAMINS.length}`,
@@ -1887,6 +1950,10 @@ function onClick(e) {
     return;
   }
   if (e.target.id === "save-entry") { addEntry(); return; }
+  if (["uncounted-day", "uncounted-rest", "uncounted-clear"].includes(e.target.id)) {
+    saveDayMark(e.target.id === "uncounted-day" ? "day" : e.target.id === "uncounted-rest" ? "rest" : "");
+    return;
+  }
   if (e.target.id === "add-another") { addAnother(); return; }
   if (e.target.id === "save-supplements") { saveSupplementTicks(); return; }
   const plateRemove = e.target.closest("[data-plate]");
@@ -2215,8 +2282,26 @@ function mergeRemoteDays(remoteDays, localDays) {
       minutes: day.minutes == null ? (previous.minutes || 0) : day.minutes,
       weight: day.weight == null ? previous.weight : day.weight,
       avgHr: day.avgHr == null ? previous.avgHr : day.avgHr,
+      uncounted: day.uncounted == null ? (previous.uncounted || "") : day.uncounted,
     };
   });
+}
+
+// Sends the days whose mark has not reached the database yet. A day whose send fails again keeps waiting.
+async function sendUnsentMarks() {
+  for (const key of [...unsentDays]) {
+    const day = state.days.find((item) => `${item.person}|${item.date}` === key);
+    if (!day) {
+      unsentDays = unsentDays.filter((item) => item !== key);
+      saveUnsentDays(unsentDays);
+      continue;
+    }
+    try {
+      await pushDayTracked(day);
+    } catch {
+      // The day stays in the list for the next sync.
+    }
+  }
 }
 
 async function refreshRemote() {
@@ -2226,6 +2311,12 @@ async function refreshRemote() {
   let stale = false;
   try {
     const remote = await pullRemote(foodsSeed);
+    // Marks that waited for the uncounted column go up before this pull replaces the days on the device.
+    if (remote.state && remote.hasUncounted && unsentDays.length) {
+      await sendUnsentMarks();
+      const again = await pullRemote(foodsSeed);
+      if (again.state) remote.state = again.state;
+    }
     if (version !== stateVersion) {
       stale = true;
       return;

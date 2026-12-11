@@ -23,6 +23,7 @@ create table if not exists days (
   minutes numeric default 0,
   weight numeric default 0,
   avg_hr numeric default 0,
+  uncounted text default '',
   primary key (person, date)
 );
 
@@ -55,5 +56,6 @@ alter table days add column if not exists steps numeric default 0;
 alter table days add column if not exists minutes numeric default 0;
 alter table days add column if not exists weight numeric default 0;
 alter table days add column if not exists avg_hr numeric default 0;
+alter table days add column if not exists uncounted text default '';
 
 notify pgrst, 'reload schema';

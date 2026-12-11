@@ -1,4 +1,4 @@
-import { defaultGoals, normalizeFood, dayWeight, avgHeartRate } from "./calc.js";
+import { defaultGoals, normalizeFood, dayWeight, avgHeartRate, dayUncounted } from "./calc.js";
 
 const LOCAL_KEY = "diet-log-vai-v1";
 const CONFIG_KEY = "diet-log-config";
@@ -149,10 +149,11 @@ async function restAll(path) {
   return { data: rows };
 }
 
-// Steps, minutes, weight, and the exercise set's average heart rate were added to days after the first phones
-// connected. Each level drops the newest column, so a database that has not run the latest schema.sql still
-// loads and saves the rest.
+// Steps, minutes, weight, the exercise set's average heart rate, and the day's uncounted mark were added to
+// days after the first phones connected. Each level drops the newest column, so a database that has not run
+// the latest schema.sql still loads and saves the rest.
 const DAY_SELECTS = [
+  "person,date,exercise,burned,steps,minutes,weight,avg_hr,uncounted",
   "person,date,exercise,burned,steps,minutes,weight,avg_hr",
   "person,date,exercise,burned,steps,minutes,weight",
   "person,date,exercise,burned,steps,minutes",
@@ -160,16 +161,18 @@ const DAY_SELECTS = [
 ];
 
 function missingDayColumn(error) {
-  return Boolean(error) && /steps|minutes|weight|avg_hr|column|schema cache/i.test(error.message || "");
+  return Boolean(error) && /steps|minutes|weight|avg_hr|uncounted|column|schema cache/i.test(error.message || "");
 }
 
 async function pullDays() {
   let result;
-  for (const columns of DAY_SELECTS) {
-    result = await restAll(`days?select=${columns}&order=person.asc,date.asc`);
-    if (!missingDayColumn(result.error)) return result;
+  let columns = DAY_SELECTS[DAY_SELECTS.length - 1];
+  for (const list of DAY_SELECTS) {
+    columns = list;
+    result = await restAll(`days?select=${list}&order=person.asc,date.asc`);
+    if (!missingDayColumn(result.error)) break;
   }
-  return result;
+  return { ...result, columns };
 }
 
 export async function pullRemote(seedFoods) {
@@ -193,6 +196,7 @@ export async function pullRemote(seedFoods) {
   return {
     mode: "shared",
     error: "",
+    hasUncounted: Boolean(dayRows.columns && dayRows.columns.includes("uncounted")),
     state: {
       foods: foodRows,
       entries: (entries.data || []).map((r) => r.data),
@@ -205,6 +209,7 @@ export async function pullRemote(seedFoods) {
         minutes: r.minutes == null ? undefined : Number(r.minutes) || 0,
         weight: r.weight == null ? undefined : Number(r.weight) || 0,
         avgHr: r.avg_hr == null ? undefined : Number(r.avg_hr) || 0,
+        uncounted: r.uncounted === undefined ? undefined : String(r.uncounted || ""),
       })),
       goals: goalMap,
     },
@@ -240,17 +245,47 @@ export async function pushDay(day) {
   };
   const activity = { ...base, steps: Number(day.steps) || 0, minutes: Number(day.minutes) || 0 };
   const weighed = { ...activity, weight: dayWeight(day.weight) };
+  const marked = { ...weighed, avg_hr: avgHeartRate(day.avgHr) };
+  const rows = [{ ...marked, uncounted: dayUncounted(day.uncounted) }, marked, weighed, activity, base];
   let error;
-  for (const row of [{ ...weighed, avg_hr: avgHeartRate(day.avgHr) }, weighed, activity, base]) {
+  let sent = rows[rows.length - 1];
+  for (const row of rows) {
     ({ error } = await upsert("days", [row]));
-    if (!missingDayColumn(error)) break;
+    if (!missingDayColumn(error)) {
+      sent = row;
+      break;
+    }
   }
   if (error) throw new Error(explainRemoteError(error));
+  // Whether the row that went up could carry the day's mark.
+  return { uncounted: "uncounted" in sent };
 }
 
 export async function pushGoals(person, goals) {
   const { error } = await upsert("goals", [{ person, data: goals }]);
   if (error) throw new Error(explainRemoteError(error));
+}
+
+// Days whose mark could not go up because the database had no uncounted column yet. The marks are sent at
+// the first sync that sees the column.
+const UNSENT_KEY = `${LOCAL_KEY}-unsent`;
+
+export function loadUnsentDays() {
+  try {
+    const list = JSON.parse(localStorage.getItem(UNSENT_KEY) || "[]");
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveUnsentDays(list) {
+  try {
+    if (list.length) localStorage.setItem(UNSENT_KEY, JSON.stringify(list));
+    else localStorage.removeItem(UNSENT_KEY);
+  } catch {
+    // A device that refuses storage keeps the list for this session only.
+  }
 }
 
 export function resetClient() {}

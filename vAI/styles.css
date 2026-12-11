@@ -341,3 +341,10 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
     border-radius: 0 0 26px 26px;
   }
 }
+
+.uncounted-pair { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.uncounted-pair .btn { flex: 1 1 auto; }
+.day-note { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--inset); color: var(--dim); font-size: 12px; font-weight: 500; }
+.day-note b { color: var(--text); }
+.day-note .textbtn { margin-left: 4px; white-space: nowrap; }
+.tag-uncounted { margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--track); color: var(--dim); font-size: 10px; font-style: normal; font-weight: 600; vertical-align: 1px; }

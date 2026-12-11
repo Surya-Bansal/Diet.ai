@@ -370,6 +370,18 @@ export function nearestChartIndex(x, left, plotWidth, count) {
   return Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
 }
 
+// A day's mark: "day" for a whole uncounted day, "rest" for the rest of that day, and "" for a counted day.
+export function dayUncounted(raw) {
+  const value = String(raw || "").trim().toLowerCase();
+  return value === "day" || value === "rest" ? value : "";
+}
+
+// Whether a chart row counts toward a food average. A day with no food is left out, and so is an uncounted
+// day, while its activity still counts.
+export function foodCounted(row) {
+  return Boolean(row) && !row.gap && !row.uncounted;
+}
+
 export function meanLogged(rows, pick) {
   const logged = (rows || []).filter((row) => row && !row.gap);
   if (!logged.length) return 0;
@@ -507,5 +519,9 @@ export function selfTest(foods) {
   check("exercise minutes follow the average heart rate", activityCalories(0, 60, "Push", 0) === 264 && activityCalories(0, 60, "Push", 135) === 264 && activityCalories(0, 60, "Pull", 116) === 246 && activityCalories(0, 60, "Legs & Abs", 100) === 192, activityCalories(0, 60, "Pull", 116));
   check("steps and a session add up", activityCalories(6000, 60, "Push", 130) === 408, activityCalories(6000, 60, "Push", 130));
   check("a walk or hike is paid by its steps once", activityCalories(6000, 60, "Hiking", 0) === 144 && activityCalories(6000, 60, "Walking", 135) === 216 && activityCalories(0, 60, "Hiking", 150) === 264 && hillsUplift(200) === 2, activityCalories(6000, 60, "Walking", 135));
+  check("a day's mark keeps whole day or rest only", dayUncounted("day") === "day" && dayUncounted(" Rest ") === "rest" && dayUncounted("") === "" && dayUncounted("cheat") === "", dayUncounted(" Rest "));
+  const marked = [{ gap: false, uncounted: "", eaten: 100 }, { gap: false, uncounted: "day", eaten: 900 }, { gap: true, eaten: 0 }, { gap: false, uncounted: "rest", eaten: 800 }];
+  const countedRows = marked.filter(foodCounted);
+  check("uncounted days leave the food averages and keep the burned days", countedRows.length === 1 && meanLogged(countedRows, (row) => row.eaten) === 100 && meanLogged(marked, (row) => row.eaten) === 600, meanLogged(marked, (row) => row.eaten));
   return lines;
 }
