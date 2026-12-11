@@ -1631,7 +1631,7 @@ function goalsView() {
       <button class="textbtn centerlink" type="button" id="export">Download backup</button>
       <div class="field"><label class="label">Import backup</label><input class="textin" id="import" type="file" accept="application/json"></div>
       <p class="hint">${mode === "shared" ? "Connected." : "Not connected."}</p>
-      <p class="hint credit"><a href="https://github.com/Surya-Bansal/Diet.ai" target="_blank" rel="noopener">Made by Surya Bansal</a></p>
+      <p class="hint credit"><a href="https://github.com/Surya-Bansal/Diet.ai" target="_blank" rel="noopener">Made by Surya Bansal😎</a></p>
       ${syncError ? `<p class="warn">${esc(syncError)}</p>` : ""}
     </div>`;
 }
