@@ -314,3 +314,5 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .day-note b { color: var(--text); }
 .day-note .textbtn { margin-left: 4px; white-space: nowrap; }
 .tag-uncounted { margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: var(--track); color: var(--dim); font-size: 10px; font-style: normal; font-weight: 600; vertical-align: 1px; }
+
+.credit a { color: var(--sage); font-weight: 650; text-decoration: none; }
