@@ -344,10 +344,11 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 
 .skip-day { margin-top: 20px; text-align: center; }
 .skip-label { display: block; margin-bottom: 8px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
-.skip-tile { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 128px; padding: 12px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--inset); color: var(--text); }
+.skip-tile { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 128px; padding: 12px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--inset); color: var(--text); }
 .skip-tile:active { background: var(--track); }
 .skip-tile svg { display: block; }
-.skip-tile span { font-size: 12px; font-weight: 650; line-height: 1.2; }
+.skip-tile span { font-size: 12px; font-weight: 650; line-height: 1.2; text-align: center; }
+.skip-tile.done { border-color: #5a6850; background: #1c241a; color: var(--sage); }
 .day-note { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--inset); color: var(--dim); font-size: 12px; font-weight: 500; }
 .day-note b { color: var(--text); }
 .day-note .textbtn { margin-left: 4px; white-space: nowrap; }

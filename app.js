@@ -1135,18 +1135,20 @@ function exerciseEditor() {
 function uncountedNote(meta) {
   const mark = dayUncounted(meta.uncounted);
   if (!mark) return "";
-  return `<p class="day-note" id="uncounted-note"><b>Uncounted day</b> · ${mark === "rest" ? "the rest of this day" : "the whole day"}. Its food is left out of your averages. <button type="button" class="textbtn" id="uncounted-clear">Count this day</button></p>`;
+  return `<p class="day-note" id="uncounted-note"><b>Uncounted day</b> · ${mark === "rest" ? "the rest of this day" : "the whole day"}. Its food is left out of your averages. <button type="button" class="textbtn" id="uncounted-clear" data-uncounted="">Count this day</button></p>`;
 }
 
 // The box at the end of Record that marks the day. A day with anything logged offers the rest of the day and
-// a day with nothing logged offers the whole day. A marked day shows the note under the Date field instead.
+// a day with nothing logged offers the whole day. A marked day keeps the box there with a tick, so the tap
+// that marked the day gets its answer where it landed, and a tap on the tick counts the day again.
 function uncountedTile(meta, logged) {
-  if (dayUncounted(meta.uncounted)) return "";
-  const rest = Boolean(logged);
-  const label = rest ? "Skip rest of day" : "Skip whole day";
+  const mark = dayUncounted(meta.uncounted);
+  const rest = mark ? mark === "rest" : Boolean(logged);
+  const label = mark ? (rest ? "Rest of day uncounted" : "Day uncounted") : (rest ? "Skip rest of day" : "Skip whole day");
+  const next = mark ? "" : rest ? "rest" : "day";
   return `<div class="skip-day">
       <span class="skip-label">Uncounted day</span>
-      <button class="skip-tile" type="button" id="${rest ? "uncounted-rest" : "uncounted-day"}">${calendarIcon(rest)}<span>${label}</span></button>
+      <button class="skip-tile${mark ? " done" : ""}" type="button" id="uncounted-tile" data-uncounted="${next}" aria-pressed="${mark ? "true" : "false"}">${mark ? tickIcon() : calendarIcon(rest)}<span>${label}</span></button>
     </div>`;
 }
 
@@ -1161,9 +1163,15 @@ function calendarIcon(rest) {
   return `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${frame}${mark}</svg>`;
 }
 
-// Sets or clears the day's mark on its day record and sends it. Marking brings the Date field and the note
-// under it into view, because the box sits at the end of the page.
-function saveDayMark(mark) {
+// The tick that answers a tap on the box.
+function tickIcon() {
+  return `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5L19.5 7"></path></svg>`;
+}
+
+// Sets or clears the day's mark on its day record and sends it. When the tap came from the box, the box stays
+// where the finger left it, though the note under the Date field moves the rest of the page.
+function saveDayMark(mark, fromBox) {
+  const before = fromBox ? document.querySelector("#uncounted-tile")?.getBoundingClientRect().top : null;
   const index = state.days.findIndex((d) => d.person === person && d.date === date);
   const existing = state.days[index]
     || { person, date, exercise: "", burned: 0, steps: 0, minutes: 0, weight: 0, avgHr: 0 };
@@ -1172,8 +1180,9 @@ function saveDayMark(mark) {
   else state.days.push(day);
   persist();
   queueDayPush(day);
-  if (mark) scrollTarget = "date";
   render();
+  const after = document.querySelector("#uncounted-tile")?.getBoundingClientRect().top;
+  if (before != null && after != null) window.scrollBy(0, after - before);
 }
 
 function exerciseBlock(meta) {
@@ -2293,8 +2302,9 @@ function onClick(e) {
   }
   if (e.target.id === "read-plate") { readPlateLine(); return; }
   if (e.target.id === "save-entry") { addEntry(); return; }
-  if (["uncounted-day", "uncounted-rest", "uncounted-clear"].includes(e.target.id)) {
-    saveDayMark(e.target.id === "uncounted-day" ? "day" : e.target.id === "uncounted-rest" ? "rest" : "");
+  const markBox = e.target.closest("[data-uncounted]");
+  if (markBox) {
+    saveDayMark(markBox.dataset.uncounted, markBox.id === "uncounted-tile");
     return;
   }
   if (e.target.id === "add-another") { addAnother(); return; }
@@ -2838,9 +2848,16 @@ async function runE2E() {
   await addEntry();
   const text = document.body.innerText;
   const pass = text.includes("Chicken") && text.includes("chayote") && text.includes("350");
+  // A real tap on the box lands on its icon or label, so the clicks here start there.
+  view = "today";
+  render();
+  document.querySelector("#uncounted-tile svg")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const marked = document.querySelector("#uncounted-tile")?.classList.contains("done") && Boolean(document.getElementById("uncounted-note"));
+  document.querySelector("#uncounted-tile span")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const cleared = !document.querySelector("#uncounted-tile")?.classList.contains("done") && !document.getElementById("uncounted-note");
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass ? "E2E PASS" : `E2E FAIL ${text.slice(0, 500)}`;
+  flag.textContent = pass && marked && cleared ? "E2E PASS" : `E2E FAIL ${text.slice(0, 500)} box ${marked}/${cleared}`;
   app.prepend(flag);
 }
 
