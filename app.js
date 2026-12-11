@@ -371,7 +371,7 @@ function todayView() {
     </div>
     ${banner()}
     <div class="field"><label class="label" for="date">Date</label><input class="textin" id="date" type="date" value="${esc(date)}"></div>
-    ${uncountedBlock(meta)}
+    ${uncountedNote(meta)}
     ${exerciseBlock(meta)}
     <div class="card">
       <div class="metric"><div class="name">Calories</div><div class="val">${kcal(totals.kcal)} <span>of ${kcal(g.kcal)}</span></div>${bar(totals.kcal, g.kcal, "var(--copper)", true)}</div>
@@ -388,7 +388,8 @@ function todayView() {
     </div>
     ${matrix}
     <p class="foods"><strong>Foods · </strong>${entries.length ? esc(foodsText(entries)) : "Nothing logged yet."}</p>
-    ${lines ? `<div class="card">${lines}</div>` : `<button class="btn" type="button" data-nav="add">Add a food</button>`}`;
+    ${lines ? `<div class="card">${lines}</div>` : `<button class="btn" type="button" data-nav="add">Add a food</button>`}
+    ${uncountedTile(meta, entries.length > 0)}`;
 }
 
 function mealList(entries) {
@@ -1130,20 +1131,38 @@ function exerciseEditor() {
     </div>`;
 }
 
-// The day's mark on Record. A marked day says why its food is left out and offers to count it again. An
-// unmarked day offers the whole day, and the rest of today when the date is today.
-function uncountedBlock(meta) {
+// The day's mark on Record. A marked day says why its food is left out and offers to count it again.
+function uncountedNote(meta) {
   const mark = dayUncounted(meta.uncounted);
-  if (mark) {
-    return `<p class="day-note" id="uncounted-note"><b>Uncounted day</b> · ${mark === "rest" ? "the rest of this day" : "the whole day"}. Its food is left out of your averages. <button type="button" class="textbtn" id="uncounted-clear">Count this day</button></p>`;
-  }
-  return `<div class="uncounted-pair">
-      <button class="btn secondary" type="button" id="uncounted-day">Whole day uncounted</button>
-      ${date === todayISO() ? `<button class="btn secondary" type="button" id="uncounted-rest">Rest of today uncounted</button>` : ""}
+  if (!mark) return "";
+  return `<p class="day-note" id="uncounted-note"><b>Uncounted day</b> · ${mark === "rest" ? "the rest of this day" : "the whole day"}. Its food is left out of your averages. <button type="button" class="textbtn" id="uncounted-clear">Count this day</button></p>`;
+}
+
+// The box at the end of Record that marks the day. A day with anything logged offers the rest of the day and
+// a day with nothing logged offers the whole day. A marked day shows the note under the Date field instead.
+function uncountedTile(meta, logged) {
+  if (dayUncounted(meta.uncounted)) return "";
+  const rest = Boolean(logged);
+  const label = rest ? "Skip rest of day" : "Skip whole day";
+  return `<div class="skip-day">
+      <span class="skip-label">Uncounted day</span>
+      <button class="skip-tile" type="button" id="${rest ? "uncounted-rest" : "uncounted-day"}">${calendarIcon(rest)}<span>${label}</span></button>
     </div>`;
 }
 
-// Sets or clears the day's mark on its day record and sends it.
+// A calendar with a cross for the whole day, and a calendar cut from corner to corner with the cross on its
+// lower half for the rest of the day.
+function calendarIcon(rest) {
+  const frame = '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"></rect><path d="M3.5 9.5h17"></path><path d="M8 3v3.5M16 3v3.5"></path>';
+  const cross = 'stroke="var(--over)" stroke-width="2"';
+  const mark = rest
+    ? `<path d="M20.5 9.5L4.8 19.7"></path><path d="M7.5 13h.01M11 13h.01M7.5 16.5h.01" stroke-width="2.4"></path><path d="M13.8 15.6l3.4 2.8M17.2 15.6l-3.4 2.8" ${cross}></path>`
+    : `<path d="M8.6 12.3l6.8 5.4M15.4 12.3l-6.8 5.4" ${cross}></path>`;
+  return `<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${frame}${mark}</svg>`;
+}
+
+// Sets or clears the day's mark on its day record and sends it. Marking brings the Date field and the note
+// under it into view, because the box sits at the end of the page.
 function saveDayMark(mark) {
   const index = state.days.findIndex((d) => d.person === person && d.date === date);
   const existing = state.days[index]
@@ -1153,6 +1172,7 @@ function saveDayMark(mark) {
   else state.days.push(day);
   persist();
   queueDayPush(day);
+  if (mark) scrollTarget = "date";
   render();
 }
 
