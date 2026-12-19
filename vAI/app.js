@@ -5,7 +5,7 @@ import {
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
   recommendedFor, HARMFUL, targetZone, limitZone, fillLine, ringPercent, recommendedHits, sugarIdeal, satFatLines,
   activityCalories, avgHeartRate, dayUncounted, foodCounted,
-  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit,
+  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit, withoutRecipes, isTrigger,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -195,6 +195,7 @@ function categories() {
 function foodsInCategory() {
   return currentFoods()
     .filter((f) => f.category === draft.category)
+    .filter((f) => !isTrigger(f))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -1046,6 +1047,7 @@ function foodMatches() {
   if (!q) return [];
   return currentFoods()
     .filter((food) => food.name.toLowerCase().includes(q) || food.category.toLowerCase().includes(q))
+    .filter((food) => !isTrigger(food))
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, 8);
 }
@@ -2089,9 +2091,11 @@ async function saveNewFood() {
   state.foods.push(food);
   persist();
   await cloud(() => pushFood(food));
-  draft.category = food.category;
-  draft.foodId = food.id;
-  draft.unit = food.unit;
+  // A trigger is typed on the Add screen, so it is not picked out for the amount box.
+  const pick = isTrigger(food) ? { category: "", foodId: "", unit: "" } : { category: food.category, foodId: food.id, unit: food.unit };
+  draft.category = pick.category;
+  draft.foodId = pick.foodId;
+  draft.unit = pick.unit;
   view = searchReturn === "foods" ? "foods" : "add";
   editingId = "";
   lookup.form = null;
@@ -2450,7 +2454,7 @@ function downloadLog(from, to) {
 
 async function runSearch(q) {
   lookup.q = q;
-  lookup.saved = searchSaved(currentFoods(), q);
+  lookup.saved = searchSaved(currentFoods().filter((food) => !isTrigger(food)), q);
   lookup.found = searchDishes(dishes, q);
   lookup.status = q.trim().length < 2 ? "Type at least 2 letters." : "Searching packaged foods…";
   render();
@@ -2970,7 +2974,8 @@ async function readPlateLine() {
   }
   plateNote = [notes, notes ? "Reading the rest…" : "Reading the line…"].filter(Boolean).join(" ");
   render();
-  const foods = currentFoods().map((food) => ({
+  // A dish with a recipe is typed, so the model never sees it and cannot add it as one food.
+  const foods = withoutRecipes(currentFoods()).map((food) => ({
     id: food.id,
     name: food.name,
     unit: food.unit === "ml" || food.unit === "count" ? food.unit : "g",
@@ -2988,6 +2993,7 @@ async function readPlateLine() {
     }
     const added = [];
     for (const item of data.items || []) {
+      if (!foods.some((food) => food.id === item.id)) continue;
       const amount = String(item.amount);
       const existing = plate.find((line) => line.foodId === item.id);
       if (existing) existing.amount = amount;
@@ -3230,6 +3236,10 @@ async function runE2E() {
   plate = [];
   const typed = expandRecipes("2 e2e recipe toast and 15 g chia");
   const linesOk = plate.length === 2 && plate[0].name === wheyFood.name && plate[0].amount === "4" && plate[1].amount === "30" && typed.rest === "15 g chia";
+  // A shorter name works too ("e2e toast" for "E2E recipe toast"), and the model never sees a dish with a recipe.
+  const typedShort = expandRecipes("1 e2e toast");
+  const shortOk = typedShort.rest === "" && plate.length === 2 && plate[0].amount === "2";
+  const catalogOk = !withoutRecipes(state.foods).some((f) => f.id === toast.id);
   view = "search";
   lookup.form = formFromFood(toast);
   render();
@@ -3243,14 +3253,14 @@ async function runE2E() {
   const rows2 = document.querySelectorAll("[data-recipe-amount]").length === 2 && lookup.form.recipe[1].foodId === chiaFood.id && lookup.form.recipeQuery === "";
   document.getElementById("recipe-fill")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   const filled = lookup.form.kcal === "330" && lookup.form.serving === "1" && lookup.form.servingUnit === "count" && String(lookup.form.source).startsWith("From its recipe");
-  const recipe = sumOk && linesOk && rows0 && rows1 && rows2 && filled;
+  const recipe = sumOk && linesOk && shortOk && catalogOk && rows0 && rows1 && rows2 && filled;
   state.foods = state.foods.filter((f) => f.id !== toast.id);
   lookup.form = null;
   skipCapture = true;
   plate = [];
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared && recipe ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${rows0}/${rows1}/${rows2}/${filled} log ${pass}`;
+  flag.textContent = pass && marked && cleared && recipe ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} log ${pass}`;
   app.prepend(flag);
 }
 
