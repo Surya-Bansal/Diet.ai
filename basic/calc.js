@@ -187,6 +187,110 @@ export function carbTotal(row) {
   return (Number(row.carbOther) || 0) + (Number(row.sugar) || 0) + (Number(row.fiber) || 0);
 }
 
+// A recipe lists the menu foods a dish is made of, each with an amount in that food's unit.
+export function recipeUnit(food, unit) {
+  if (!food) return unit || "g";
+  if (unit === food.unit) return unit;
+  if (food.unit === "count" && unit === "g" && Number(food.servingGrams) > 0) return "g";
+  return food.unit || "g";
+}
+
+// Keeps the rows that point at a food on this list, one row for each food.
+export function cleanRecipe(list, foods) {
+  const rows = [];
+  const seen = new Set();
+  for (const row of Array.isArray(list) ? list : []) {
+    const food = (foods || []).find((item) => item.id === row?.foodId);
+    const amount = Number(row?.amount);
+    if (!food || seen.has(food.id) || !(amount > 0) || amount > 100000) continue;
+    seen.add(food.id);
+    rows.push({ foodId: food.id, amount, unit: recipeUnit(food, row.unit) });
+  }
+  return rows;
+}
+
+// What a recipe row starts with: one piece, or the size the food's numbers are written for.
+export function recipeStartAmount(food) {
+  if (food?.unit === "count") return 1;
+  const basis = referenceAmount(food, food?.unit);
+  return basis > 0 ? basis : 100;
+}
+
+// What the recipe adds up to for one dish, in the shape of a food's numbers. Cholesterol is known when at
+// least one food lists it; the foods that do not list it add nothing to it.
+export function recipeTotals(recipe, foods) {
+  const sum = { kcal: 0, protein: 0, fatUnsat: 0, fatSat: 0, carbOther: 0, sugar: 0, fiber: 0, cholesterol: 0, micros: {} };
+  let rows = 0;
+  let fatSplit = true;
+  let sugarKnown = true;
+  let cholesterolKnown = false;
+  for (const row of Array.isArray(recipe) ? recipe : []) {
+    const food = (foods || []).find((item) => item.id === row.foodId);
+    if (!food) continue;
+    const part = scaleFood(food, row.amount, row.unit);
+    rows += 1;
+    for (const key of ["kcal", "protein", "fatUnsat", "fatSat", "carbOther", "sugar", "fiber"]) sum[key] += Number(part[key]) || 0;
+    for (const [key, value] of Object.entries(part.micros)) sum.micros[key] = (sum.micros[key] || 0) + (Number(value) || 0);
+    fatSplit = fatSplit && part.fatSplit !== false;
+    sugarKnown = sugarKnown && part.sugarKnown !== false;
+    if (part.cholesterolKnown) {
+      sum.cholesterol += Number(part.cholesterol) || 0;
+      cholesterolKnown = true;
+    }
+  }
+  const micros = {};
+  for (const [key, value] of Object.entries(sum.micros)) micros[key] = round1(value);
+  return {
+    rows,
+    kcal: round1(sum.kcal),
+    protein: round1(sum.protein),
+    fatUnsat: round1(sum.fatUnsat),
+    fatSat: round1(sum.fatSat),
+    fatSplit,
+    carbOther: round1(sum.carbOther),
+    sugar: round1(sum.sugar),
+    fiber: round1(sum.fiber),
+    sugarKnown,
+    cholesterol: cholesterolKnown ? round1(sum.cholesterol) : null,
+    cholesterolKnown,
+    micros,
+  };
+}
+
+// The dishes with a recipe whose name is typed in the line, each with the number typed before its name. The
+// longest name is taken first, so a short name cannot cut a longer one in two.
+export function recipeHits(text, foods) {
+  const hits = [];
+  let rest = String(text || "");
+  const dishes = (Array.isArray(foods) ? foods : [])
+    .filter((food) => Array.isArray(food?.recipe) && food.recipe.length && String(food.name || "").trim())
+    .sort((a, b) => String(b.name).length - String(a.name).length);
+  for (const food of dishes) {
+    const name = String(food.name).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    const re = new RegExp("(^|[\\s,;+(&]|\\band\\b)\\s*(?:(an?|one|\\d+(?:\\.\\d+)?)\\s*)?(?:x\\s*)?" + name + "(?:e?s)?\\b", "i");
+    const match = re.exec(rest);
+    if (!match) continue;
+    const number = match[2];
+    hits.push({ foodId: food.id, name: food.name, count: number && /\d/.test(number) ? Number(number) : 1 });
+    rest = rest.slice(0, match.index) + " " + rest.slice(match.index + match[0].length);
+  }
+  return { hits, rest };
+}
+
+// What is left of a typed line once the dish names and the joins around them are taken out.
+export function recipeRest(text) {
+  let rest = String(text || "");
+  for (let pass = 0; pass < 5; pass++) {
+    const next = rest
+      .replace(/^[\s,;+&]+/, "")
+      .replace(/^(?:and|plus|with|then)\b[\s,;+&]*/i, "")
+      .replace(/[\s,;+&]+(?:(?:and|plus|with|then)[\s,;+&]*)?$/i, "");
+    if (next === rest) break;
+    rest = next;
+  }
+  return rest.trim();
+}
+
 export function sumEntries(entries) {
   const totals = {
     kcal: 0, protein: 0, fatUnsat: 0, fatSat: 0,
@@ -523,5 +627,30 @@ export function selfTest(foods) {
   const marked = [{ gap: false, uncounted: "", eaten: 100 }, { gap: false, uncounted: "day", eaten: 900 }, { gap: true, eaten: 0 }, { gap: false, uncounted: "rest", eaten: 800 }];
   const countedRows = marked.filter(foodCounted);
   check("uncounted days leave the food averages and keep the burned days", countedRows.length === 1 && meanLogged(countedRows, (row) => row.eaten) === 100 && meanLogged(marked, (row) => row.eaten) === 600, meanLogged(marked, (row) => row.eaten));
+  const rWhey = foods.find((f) => f.name.includes("Whey"));
+  const rChia = foods.find((f) => f.name.startsWith("Chia"));
+  const rDish = {
+    id: "toast", name: "Egg toast", unit: "count", servingCount: 1, perAmount: 1, kcal: 0, protein: 0, fatUnsat: 0, fatSat: 0,
+    fatSplit: true, carbOther: 0, sugar: 0, fiber: 0, sugarKnown: true, cholesterolKnown: false, micros: {},
+    recipe: [
+      { foodId: rWhey.id, amount: 2, unit: "count" },
+      { foodId: rChia.id, amount: 15, unit: "g" },
+      { foodId: "gone", amount: 1, unit: "g" },
+      { foodId: rChia.id, amount: 99, unit: "g" },
+    ],
+  };
+  const rRows = cleanRecipe(rDish.recipe, [rWhey, rChia]);
+  check("recipe keeps one row for each food on the list", rRows.length === 2 && rRows[0].amount === 2 && rRows[1].unit === "g", JSON.stringify(rRows));
+  check("a recipe row starts at one piece or the food's own size", recipeStartAmount(rWhey) === 1 && recipeStartAmount(rChia) === 15 && recipeUnit(rChia, "ml") === "g", recipeStartAmount(rChia));
+  const rSum = recipeTotals(rRows, [rWhey, rChia]);
+  check("recipe adds up its foods", Math.abs(rSum.kcal - 330) < 0.05 && Math.abs(rSum.protein - 50) < 0.05 && Math.abs(carbTotal(rSum) - 14) < 0.05, rSum.kcal);
+  check("recipe adds the vitamins and minerals of its foods", rSum.micros.min_k === 350 && rSum.cholesterolKnown === false, JSON.stringify(rSum.micros));
+  const rPlate = recipeHits("2 egg toast and 15 g chia", [{ ...rDish, recipe: rRows }]);
+  check("a typed dish name is found with its number", rPlate.hits.length === 1 && rPlate.hits[0].count === 2, JSON.stringify(rPlate));
+  check("what is left of the line goes to the model", recipeRest(rPlate.rest) === "15 g chia", recipeRest(rPlate.rest));
+  const rOne = recipeHits("an Egg Toast", [{ ...rDish, recipe: rRows }]);
+  const rMany = recipeHits("3 egg toasts, coffee", [{ ...rDish, recipe: rRows }]);
+  check("one dish needs no number and a plural is the same dish", rOne.hits.length === 1 && rOne.hits[0].count === 1 && rMany.hits[0].count === 3 && recipeRest(rMany.rest) === "coffee", JSON.stringify(rMany));
+  check("other words and a dish without a recipe stay for the model", recipeHits("egg toaster", [{ ...rDish, recipe: rRows }]).hits.length === 0 && recipeHits("egg toast", [{ ...rDish, recipe: [] }]).hits.length === 0 && recipeHits("egg toast", []).hits.length === 0);
   return lines;
 }

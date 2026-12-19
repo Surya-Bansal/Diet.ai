@@ -4,6 +4,7 @@ import {
   todayISO, formatDate, fatTotal, carbTotal, fromLabelTotals, selfTest, round1,
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, dayWeight,
   activityCalories, avgHeartRate, dayUncounted, foodCounted,
+  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -1178,6 +1179,10 @@ function formFromFood(food) {
       ? Number(food.perAmount)
       : Number(unit === "count" ? (food.servingCount || 1) : (food.servingGrams || 100)),
     ...microsFromFood(food),
+    recipe: (Array.isArray(food.recipe) ? food.recipe : []).map((row) => ({ ...row })),
+    recipeNote: food.recipeNote || "",
+    recipeQuery: "",
+    showRecipe: Array.isArray(food.recipe) && food.recipe.length > 0,
   };
 }
 
@@ -1270,10 +1275,127 @@ function confirmForm(heading = "Confirm this serving", buttonId = "save-food", b
         <div class="field"><label class="label">Fiber</label><input class="mini" id="nf-fiber" inputmode="decimal" value="${esc(f.fiber)}"></div>
         <div class="field"><label class="label">Cholesterol (mg)</label><input class="mini" id="nf-cholesterol" inputmode="decimal" value="${esc(f.cholesterol ?? "")}" placeholder="blank if unknown"></div>
       </div>
-      <p class="hint">${esc(f.source || "")} Type the label totals. Saturated fat is subtracted from total fat, and sugar and fiber are subtracted from carbohydrate. Cholesterol is stored as written.</p>
+      <p class="hint">${esc(f.source || "")} ${String(f.source || "").startsWith("From its recipe")
+        ? "The numbers are what these foods add up to. Change the serving, then tap Scale."
+        : "Type the label totals. Saturated fat is subtracted from total fat, and sugar and fiber are subtracted from carbohydrate. Cholesterol is stored as written."}</p>
       ${f.showMicros ? microEditor(f) : `<button class="textbtn" type="button" id="show-micros">Vitamins & Minerals</button>`}
+      ${recipeEditor(f)}
       <button class="btn" type="button" id="${buttonId}">${esc(buttonLabel)}</button>
     </div>`;
+}
+
+// The recipe part of the dish card: the menu foods the dish is made of, each with an amount in its own unit.
+function recipeEditor(form) {
+  const rows = Array.isArray(form.recipe) ? form.recipe : [];
+  if (!form.showRecipe) {
+    return `<button class="textbtn" type="button" id="show-recipe">Recipe${rows.length ? ` (${rows.length})` : ""}</button>`;
+  }
+  const foods = currentFoods();
+  const list = rows.map((row, index) => {
+    const food = foods.find((item) => item.id === row.foodId);
+    const unit = recipeUnit(food, row.unit);
+    const part = food ? scaleFood(food, Number(row.amount), unit) : null;
+    return `<div class="entry">
+      <div class="plate-line"><b>${esc(food?.name || "No longer on the menu")}</b>
+        <div class="amount"><input id="recipe-amount-${index}" data-recipe-amount="${index}" inputmode="decimal" value="${esc(row.amount)}" aria-label="Amount of ${esc(food?.name || "this food")}"><span class="unit">${esc(unitWord(unit))}</span></div>
+        <div class="hint">${food ? (Number(row.amount) > 0 ? `${kcal(part.kcal)} kcal` : "Amount is empty") : "Remove this row."}</div>
+      </div>
+      <button type="button" class="x" data-recipe-remove="${index}" aria-label="Remove">×</button>
+    </div>`;
+  }).join("");
+  const query = String(form.recipeQuery || "").trim().toLowerCase();
+  const taken = new Set(rows.map((row) => row.foodId));
+  const matches = query
+    ? foods
+      .filter((food) => !taken.has(food.id) && (food.name.toLowerCase().includes(query) || food.category.toLowerCase().includes(query)))
+      .slice(0, 6)
+    : [];
+  return `
+    <h2>Recipe</h2>
+    <p class="hint">The menu foods this dish is made of. Typing the dish's name on the Add screen puts them on the plate one by one.</p>
+    <div class="recipe-list">${list || `<p class="hint">No foods yet. Search for one below.</p>`}</div>
+    <div class="field"><input class="textin" id="recipe-query" value="${esc(form.recipeQuery || "")}" placeholder="Search a food to add" autocomplete="off"></div>
+    ${matches.map((food) => `<button type="button" class="result" data-recipe-add="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal</span></button>`).join("")}
+    <div class="field"><label class="label" for="recipe-note">Not on the menu</label><input class="textin" id="recipe-note" value="${esc(form.recipeNote || "")}" placeholder="Salt, spices, water"></div>
+    <div class="recipe-actions">
+      <button class="textbtn" type="button" id="recipe-fill">Fill the numbers from the recipe</button>
+      <button class="textbtn" type="button" id="recipe-hide">Hide the recipe</button>
+    </div>`;
+}
+
+// Puts what the recipe adds up to into the number boxes of the dish. The dish becomes one piece, because
+// its numbers are for the whole recipe; change the serving and tap Scale for more.
+function fillFormFromRecipe(form) {
+  const foods = currentFoods();
+  const rows = cleanRecipe(form.recipe, foods);
+  const totals = recipeTotals(rows, foods);
+  if (!totals.rows) {
+    notice = "Add a food to the recipe first.";
+    return false;
+  }
+  const blank = (value) => (value == null ? "" : trimNum(value));
+  Object.assign(form, {
+    kcal: blank(totals.kcal),
+    protein: blank(totals.protein),
+    fat: blank(fatTotal(totals)),
+    sat: totals.fatSplit ? blank(totals.fatSat) : "",
+    carb: blank(carbTotal(totals)),
+    sugar: blank(totals.sugar),
+    fiber: blank(totals.fiber),
+    cholesterol: totals.cholesterolKnown ? blank(totals.cholesterol) : "",
+  });
+  const micros = blankMicros();
+  let any = false;
+  for (const [key] of [...VITAMINS, ...MINERALS]) {
+    if (totals.micros[key] == null) continue;
+    micros[key] = trimNum(totals.micros[key]);
+    any = true;
+  }
+  form.micros = micros;
+  form.showMicros = Boolean(form.showMicros) || any;
+  if (!form.source || form.source === "Typed from a label") {
+    form.source = `From its recipe: ${rows.map((row) => {
+      const food = foods.find((item) => item.id === row.foodId);
+      const word = row.unit === "g" ? " g" : row.unit === "ml" ? " ml" : " ×";
+      return `${trimNum(row.amount)}${word} ${food.name}`;
+    }).join(", ")}.`;
+  }
+  // The numbers are for the whole recipe, so one piece of the dish is one recipe.
+  form.serving = "1";
+  form.servingUnit = "count";
+  form.numberBasis = 1;
+  form.basisUnit = "count";
+  return true;
+}
+
+// A dish saved with a recipe and no numbers of its own takes the numbers of the recipe.
+function beforeFoodSave() {
+  const form = lookup.form;
+  if (form && form.kcal === "" && (Array.isArray(form.recipe) ? form.recipe : []).length) fillFormFromRecipe(form);
+}
+
+// Puts the foods of each recipe dish named in the line on the plate, as many times as the line says. A
+// second read of the same dish replaces the lines the first one added. What is left of the line goes
+// back for the model.
+function expandRecipes(text) {
+  const foods = currentFoods();
+  const { hits, rest } = recipeHits(text, foods);
+  const notes = [];
+  for (const hit of hits) {
+    const dish = foods.find((food) => food.id === hit.foodId);
+    if (!dish) continue;
+    const rows = cleanRecipe(dish.recipe, foods);
+    plate = plate.filter((line) => line.recipe !== dish.id);
+    for (const row of rows) {
+      const food = foods.find((item) => item.id === row.foodId);
+      const amount = Math.round(Number(row.amount) * hit.count * 100) / 100;
+      if (!(amount > 0)) continue;
+      plate.push({ foodId: food.id, amount: trimNum(amount), unit: recipeUnit(food, row.unit), name: food.name, recipe: dish.id });
+    }
+    const missing = dish.recipe.length - rows.length;
+    notes.push(`${hit.count > 1 ? `${trimNum(hit.count)} × ` : ""}${dish.name}: ${rows.length} ${rows.length === 1 ? "food" : "foods"} added from its recipe.${missing ? ` ${missing} ${missing === 1 ? "part is" : "parts are"} no longer on the menu.` : ""}`);
+  }
+  return { rest: hits.length ? recipeRest(rest) : text, notes };
 }
 
 function foodsView() {
@@ -1286,7 +1408,7 @@ function foodsView() {
     ? `${mine.length} foods. This list is Nonu's. Surya and Sahi do not see it.`
     : `${mine.length} foods. Shared by Surya and Sahi. Nonu has her own list.`;
   const rows = list.slice(0, 40).map((f) => `
-      <button type="button" class="dayrow" data-edit="${esc(f.id)}"><b>${esc(f.name)}</b><span>${esc(f.category)} · ${esc(f.servingLabel)} · ${kcal(f.kcal)} kcal${f.approx ? " · approximate" : ""}</span></button>
+      <button type="button" class="dayrow" data-edit="${esc(f.id)}"><b>${esc(f.name)}</b><span>${esc(f.category)} · ${esc(f.servingLabel)} · ${kcal(f.kcal)} kcal${f.approx ? " · approximate" : ""}${f.recipe?.length ? " · recipe" : ""}</span></button>
     `).join("");
   return `
     <h1>Menu</h1>
@@ -1382,6 +1504,14 @@ function captureFoodForm() {
     lookup.form.micros = micros;
     lookup.form.showMicros = true;
   }
+  if (document.getElementById("recipe-query")) {
+    lookup.form.recipeQuery = document.getElementById("recipe-query").value;
+    lookup.form.recipeNote = document.getElementById("recipe-note")?.value ?? "";
+    lookup.form.recipe = (Array.isArray(lookup.form.recipe) ? lookup.form.recipe : []).map((row, index) => ({
+      ...row,
+      amount: document.getElementById(`recipe-amount-${index}`)?.value ?? row.amount,
+    }));
+  }
 }
 
 function render() {
@@ -1470,6 +1600,8 @@ function readForm() {
     servingUnit: f.servingUnit || "g",
     source: f.source || "Typed from a label",
     micros: f.micros || blankMicros(),
+    recipe: Array.isArray(f.recipe) ? f.recipe : [],
+    recipeNote: f.recipeNote || "",
   };
 }
 
@@ -1515,7 +1647,7 @@ function foodFromForm(id) {
   const form = readForm();
   const parts = fromLabelTotals(form);
   const existing = state.foods.find((f) => f.id === id);
-  return {
+  const food = {
     ...(existing || {}),
     id,
     category: form.category,
@@ -1527,6 +1659,14 @@ function foodFromForm(id) {
     approx: existing ? existing.approx : true,
     listId: existing?.listId || listForPerson(person),
   };
+  // The recipe lives on the dish as a list of menu foods. An empty list takes it off again.
+  const recipe = cleanRecipe(form.recipe, currentFoods());
+  if (recipe.length) food.recipe = recipe;
+  else delete food.recipe;
+  const note = String(form.recipeNote || "").trim().slice(0, 200);
+  if (note) food.recipeNote = note;
+  else delete food.recipeNote;
+  return food;
 }
 
 async function saveNewFood() {
@@ -1548,7 +1688,12 @@ async function saveNewFood() {
 async function updateFood() {
   const food = foodFromForm(editingId);
   const index = state.foods.findIndex((f) => f.id === editingId);
-  if (index >= 0) state.foods[index] = { ...state.foods[index], ...food, approx: state.foods[index].approx };
+  if (index >= 0) {
+    const merged = { ...state.foods[index], ...food, approx: state.foods[index].approx };
+    if (!food.recipe) delete merged.recipe;
+    if (!food.recipeNote) delete merged.recipeNote;
+    state.foods[index] = merged;
+  }
   persist();
   await cloud(() => pushFood(state.foods[index]));
   editingId = "";
@@ -2104,6 +2249,7 @@ function onClick(e) {
       kcal: "", protein: "", fat: "", sat: "", carb: "", sugar: "", fiber: "", cholesterol: "",
       source: "Typed from a label", serving: "100", servingUnit: "g", numberBasis: 100,
       micros: blankMicros(), showMicros: false,
+      recipe: [], recipeNote: "", recipeQuery: "", showRecipe: false,
     };
     scrollTarget = "food-editor";
     render();
@@ -2116,8 +2262,53 @@ function onClick(e) {
     render();
     return;
   }
-  if (e.target.id === "save-food") { captureFoodForm(); saveNewFood(); return; }
-  if (e.target.id === "update-food") { captureFoodForm(); updateFood(); return; }
+  if (e.target.id === "show-recipe") {
+    captureFoodForm();
+    if (lookup.form) {
+      lookup.form.showRecipe = true;
+      if (!Array.isArray(lookup.form.recipe)) lookup.form.recipe = [];
+    }
+    skipCapture = true;
+    render();
+    return;
+  }
+  if (e.target.id === "recipe-hide") {
+    captureFoodForm();
+    if (lookup.form) lookup.form.showRecipe = false;
+    skipCapture = true;
+    render();
+    return;
+  }
+  if (e.target.id === "recipe-fill") {
+    captureFoodForm();
+    if (lookup.form) fillFormFromRecipe(lookup.form);
+    skipCapture = true;
+    render();
+    return;
+  }
+  const recipeAdd = e.target.closest("[data-recipe-add]");
+  if (recipeAdd) {
+    captureFoodForm();
+    const picked = currentFoods().find((item) => item.id === recipeAdd.dataset.recipeAdd);
+    if (lookup.form && picked) {
+      lookup.form.recipe = [...(lookup.form.recipe || []), { foodId: picked.id, amount: trimNum(recipeStartAmount(picked)), unit: picked.unit }];
+      lookup.form.recipeQuery = "";
+      lookup.form.showRecipe = true;
+    }
+    skipCapture = true;
+    render();
+    return;
+  }
+  const recipeRemove = e.target.closest("[data-recipe-remove]");
+  if (recipeRemove) {
+    captureFoodForm();
+    if (lookup.form) lookup.form.recipe = (lookup.form.recipe || []).filter((_, index) => index !== Number(recipeRemove.dataset.recipeRemove));
+    skipCapture = true;
+    render();
+    return;
+  }
+  if (e.target.id === "save-food") { captureFoodForm(); beforeFoodSave(); saveNewFood(); return; }
+  if (e.target.id === "update-food") { captureFoodForm(); beforeFoodSave(); updateFood(); return; }
   if (e.target.id === "cancel-edit") {
     editingMeal = "";
     plate = [];
@@ -2255,6 +2446,18 @@ function onChange(e) {
 }
 
 function onInput(e) {
+  if (e.target.id === "recipe-query") {
+    if (lookup.form) lookup.form.recipeQuery = e.target.value;
+    render();
+    return;
+  }
+  const recipeAmount = e.target.closest("[data-recipe-amount]");
+  if (recipeAmount) {
+    const index = Number(recipeAmount.dataset.recipeAmount);
+    if (lookup.form?.recipe?.[index]) lookup.form.recipe[index].amount = e.target.value;
+    render();
+    return;
+  }
   const plateAmount = e.target.closest("[data-plate-amount]");
   if (plateAmount) {
     const index = Number(plateAmount.dataset.plateAmount);

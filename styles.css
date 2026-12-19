@@ -300,6 +300,8 @@ h2 { margin: 18px 0 0; font-size: 13px; letter-spacing: 0.06em; text-transform: 
 details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .back { background: none; border: 0; color: var(--sage); font-weight: 700; padding: 0 0 8px; }
 #food-editor { scroll-margin-top: 12px; }
+.recipe-list { margin-top: 8px; padding: 2px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--inset); }
+.recipe-actions { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
 @media (min-width: 900px) {
   body { background: #d9d4cb; }
   #app {
