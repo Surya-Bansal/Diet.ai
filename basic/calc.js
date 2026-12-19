@@ -257,8 +257,21 @@ export function recipeTotals(recipe, foods) {
   };
 }
 
-// The dishes with a recipe whose name is typed in the line, each with the number typed before its name. The
-// longest name is taken first, so a short name cannot cut a longer one in two.
+// The words of a typed line or a dish name: runs of letters and digits, lower case, with a plural ending taken
+// off, so "sandwiches" and "sandwich" are one word.
+function typedWords(text) {
+  const words = [];
+  for (const match of String(text || "").matchAll(/[\p{L}\p{N}]+/gu)) {
+    const word = match[0].toLowerCase();
+    const root = word.replace(/(es|s)$/, "");
+    if (root) words.push({ word, root, start: match.index, end: match.index + match[0].length });
+  }
+  return words;
+}
+
+// The dishes with a recipe named in the line, each with the number typed before the name. The typed words may
+// skip words of the name, so "egg sandwich" names "Egg protein sandwich", when they end with its last word.
+// The longest name is taken first, so a short name cannot cut a longer one in two.
 export function recipeHits(text, foods) {
   const hits = [];
   let rest = String(text || "");
@@ -266,15 +279,42 @@ export function recipeHits(text, foods) {
     .filter((food) => Array.isArray(food?.recipe) && food.recipe.length && String(food.name || "").trim())
     .sort((a, b) => String(b.name).length - String(a.name).length);
   for (const food of dishes) {
-    const name = String(food.name).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-    const re = new RegExp("(^|[\\s,;+(&]|\\band\\b)\\s*(?:(an?|one|\\d+(?:\\.\\d+)?)\\s*)?(?:x\\s*)?" + name + "(?:e?s)?\\b", "i");
-    const match = re.exec(rest);
-    if (!match) continue;
-    const number = match[2];
-    hits.push({ foodId: food.id, name: food.name, count: number && /\d/.test(number) ? Number(number) : 1 });
-    rest = rest.slice(0, match.index) + " " + rest.slice(match.index + match[0].length);
+    const name = typedWords(food.name).map((item) => item.root);
+    const typed = typedWords(rest);
+    let best = null;
+    for (let first = 0; first < typed.length; first++) {
+      let at = name.indexOf(typed[first].root);
+      if (at < 0) continue;
+      let last = first;
+      while (last + 1 < typed.length) {
+        const next = name.indexOf(typed[last + 1].root, at + 1);
+        if (next < 0) break;
+        at = next;
+        last += 1;
+      }
+      // The typed words have to end with the last word of the name, and to be the whole name or at least two words.
+      if (at !== name.length - 1 || last - first + 1 < Math.min(2, name.length)) continue;
+      if (!best || last - first > best.last - best.first) best = { first, last };
+    }
+    if (!best) continue;
+    const before = typed[best.first - 1];
+    const number = before && /^(\d+(?:\.\d+)?)x?$/.test(before.word) ? Number(before.word.replace(/x$/, "")) : null;
+    const from = number || (before && ["a", "an", "one"].includes(before.root)) ? before.start : typed[best.first].start;
+    hits.push({ foodId: food.id, name: food.name, count: number || 1 });
+    rest = `${rest.slice(0, from)} ${rest.slice(typed[best.last].end)}`;
   }
   return { hits, rest };
+}
+
+// A dish whose numbers come only from its recipe is a trigger: typing its name on the Add screen adds the
+// recipe's foods, and the dish itself stays out of the food lists there.
+export function isTrigger(food) {
+  return Array.isArray(food?.recipe) && food.recipe.length > 0 && String(food.source || "").startsWith("From its recipe");
+}
+
+// The foods the plate model may match. A dish with a recipe is left out, because naming it adds its foods.
+export function withoutRecipes(foods) {
+  return (Array.isArray(foods) ? foods : []).filter((food) => !(Array.isArray(food?.recipe) && food.recipe.length));
 }
 
 // What is left of a typed line once the dish names and the joins around them are taken out.
@@ -653,5 +693,16 @@ export function selfTest(foods) {
   const rMany = recipeHits("3 egg toasts, coffee", [{ ...rDish, recipe: rRows }]);
   check("one dish needs no number and a plural is the same dish", rOne.hits.length === 1 && rOne.hits[0].count === 1 && rMany.hits[0].count === 3 && recipeRest(rMany.rest) === "coffee", JSON.stringify(rMany));
   check("other words and a dish without a recipe stay for the model", recipeHits("egg toaster", [{ ...rDish, recipe: rRows }]).hits.length === 0 && recipeHits("egg toast", [{ ...rDish, recipe: [] }]).hits.length === 0 && recipeHits("egg toast", []).hits.length === 0);
+  const rSandwich = { id: "sandwich", name: "Egg protein sandwich", recipe: rRows };
+  const rShort = recipeHits("1 egg sandwich", [rSandwich, { ...rDish, recipe: rRows }]);
+  const rSkipped = recipeHits("2 protein sandwiches and 15 g chia", [rSandwich]);
+  check("typed words may skip words of the dish name", rShort.hits.length === 1 && rShort.hits[0].foodId === "sandwich" && rShort.hits[0].count === 1 && recipeRest(rShort.rest) === "" && rSkipped.hits[0].count === 2 && recipeRest(rSkipped.rest) === "15 g chia", JSON.stringify(rShort));
+  const rCut = ["egg protein shake", "protein bread and an egg", "1 sandwich", "an egg"].map((line) => recipeHits(line, [rSandwich]).hits.length);
+  check("a name cut before its last word stays for the model", rCut.every((n) => n === 0), JSON.stringify(rCut));
+  const rNoMark = recipeHits("2 dempsters protein bread", [{ id: "bread", name: "Dempster’s Protein bread", recipe: rRows }]);
+  check("a typed name works without the apostrophe", rNoMark.hits.length === 1 && rNoMark.hits[0].count === 2, JSON.stringify(rNoMark));
+  const rModel = withoutRecipes([rWhey, rSandwich]);
+  check("the model never sees a dish with a recipe", rModel.length === 1 && rModel[0].id === rWhey.id, JSON.stringify(rModel.map((food) => food.id)));
+  check("a dish is a trigger when its numbers come only from its recipe", isTrigger({ ...rSandwich, source: "From its recipe: 2 scoops whey." }) && !isTrigger({ ...rSandwich, source: "Read from a label photo." }) && !isTrigger({ ...rWhey, source: "From its recipe: x" }), String(isTrigger(rSandwich)));
   return lines;
 }
