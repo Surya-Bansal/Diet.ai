@@ -641,7 +641,8 @@ export function selfTest(foods) {
   };
   const rRows = cleanRecipe(rDish.recipe, [rWhey, rChia]);
   check("recipe keeps one row for each food on the list", rRows.length === 2 && rRows[0].amount === 2 && rRows[1].unit === "g", JSON.stringify(rRows));
-  check("a recipe row starts at one piece or the food's own size", recipeStartAmount(rWhey) === 1 && recipeStartAmount(rChia) === 15 && recipeUnit(rChia, "ml") === "g", recipeStartAmount(rChia));
+  const rGram = { ...rChia, unit: "g", perAmount: 15, servingCount: null, servingGrams: 15 };
+  check("a recipe row starts at one piece or the food's own size", recipeStartAmount(rWhey) === 1 && recipeStartAmount(rGram) === 15 && recipeStartAmount({ ...rGram, perAmount: 0 }) === 15 && recipeStartAmount({ unit: "g", source: "" }) === 100 && recipeUnit(rGram, "ml") === "g", recipeStartAmount(rGram));
   const rSum = recipeTotals(rRows, [rWhey, rChia]);
   check("recipe adds up its foods", Math.abs(rSum.kcal - 330) < 0.05 && Math.abs(rSum.protein - 50) < 0.05 && Math.abs(carbTotal(rSum) - 14) < 0.05, rSum.kcal);
   check("recipe adds the vitamins and minerals of its foods", rSum.micros.min_k === 350 && rSum.cholesterolKnown === false, JSON.stringify(rSum.micros));
