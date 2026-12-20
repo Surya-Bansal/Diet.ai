@@ -318,6 +318,22 @@ export function withoutRecipes(foods) {
   return (Array.isArray(foods) ? foods : []).filter((food) => !(Array.isArray(food?.recipe) && food.recipe.length));
 }
 
+// What a line put on the plate by a trigger holds after one more amount of the same food is read for it, in
+// the line's unit. The units have to match, or the food is sold by the piece with a gram weight. A line that
+// did not come from a trigger takes the new amount in its place, so this returns null for it.
+export function summedAmount(line, unit, amount, food) {
+  if (!line?.recipe) return null;
+  const have = Number(line.amount);
+  const more = Number(amount);
+  if (!(have >= 0) || !(more > 0)) return null;
+  if (line.unit === unit) return have + more;
+  const piece = Number(food?.servingGrams);
+  if (!(piece > 0)) return null;
+  if (line.unit === "count" && unit === "g") return have + more / piece;
+  if (line.unit === "g" && unit === "count") return have + more * piece;
+  return null;
+}
+
 // What is left of a typed line once the dish names and the joins around them are taken out.
 export function recipeRest(text) {
   let rest = String(text || "");
@@ -706,6 +722,13 @@ export function selfTest(foods) {
   check("the model never sees a dish with a recipe", rModel.length === 1 && rModel[0].id === rWhey.id, JSON.stringify(rModel.map((food) => food.id)));
   const flagged = isTrigger({ ...rSandwich, trigger: true, source: "Read from a label photo." });
   const unflagged = isTrigger({ ...rSandwich, trigger: true, recipe: [], source: "From its recipe: x" });
+  const sumPiece = { id: "bread", name: "Bread", unit: "count", servingGrams: 40 };
+  const sumSame = summedAmount({ foodId: rWhey.id, amount: "2", unit: "count", recipe: "toast" }, "count", 1, rWhey);
+  const sumToPiece = summedAmount({ foodId: "bread", amount: "1", unit: "count", recipe: "toast" }, "g", 40, sumPiece);
+  const sumToGrams = summedAmount({ foodId: "bread", amount: "80", unit: "g", recipe: "toast" }, "count", 1, sumPiece);
+  const sumApart = summedAmount({ foodId: "milk", amount: "100", unit: "ml", recipe: "toast" }, "g", 50, { id: "milk", unit: "ml", servingGrams: 240 });
+  const sumPlain = summedAmount({ foodId: rWhey.id, amount: "2", unit: "count" }, "count", 1, rWhey);
   check("a dish is a trigger by its flag or by numbers that come only from its recipe", isTrigger({ ...rSandwich, source: "From its recipe: 2 scoops whey." }) && flagged && !isTrigger({ ...rSandwich, source: "Read from a label photo." }) && !isTrigger({ ...rWhey, source: "From its recipe: x" }) && !unflagged, `${flagged} ${unflagged} ${isTrigger(rSandwich)}`);
+  check("an amount read after a trigger adds to its line when the units can be joined", sumSame === 3 && sumToPiece === 2 && sumToGrams === 120 && sumApart === null && sumPlain === null, `${sumSame} ${sumToPiece} ${sumToGrams} ${sumApart} ${sumPlain}`);
   return lines;
 }
