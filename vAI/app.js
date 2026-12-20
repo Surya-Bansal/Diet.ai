@@ -5,7 +5,7 @@ import {
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
   recommendedFor, HARMFUL, targetZone, limitZone, fillLine, ringPercent, recommendedHits, sugarIdeal, satFatLines,
   activityCalories, avgHeartRate, dayUncounted, foodCounted,
-  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit, withoutRecipes, isTrigger,
+  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit, withoutRecipes, isTrigger, summedAmount,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -3150,7 +3150,10 @@ async function readPlateLine() {
       if (!foods.some((food) => food.id === item.id)) continue;
       const amount = String(item.amount);
       const existing = plate.find((line) => line.foodId === item.id);
-      if (existing) existing.amount = amount;
+      // What is read after a trigger adds to the line the trigger put there. Any other line takes the new amount.
+      const summed = existing ? summedAmount(existing, item.unit, amount, currentFoods().find((food) => food.id === item.id)) : null;
+      if (summed !== null) existing.amount = trimNum(summed);
+      else if (existing && !existing.recipe) existing.amount = amount;
       else plate.push({ foodId: item.id, amount, unit: item.unit, name: item.name });
       added.push(item.name);
     }
@@ -3441,14 +3444,30 @@ async function runE2E() {
   const reopenedOk = document.getElementById("update-trigger")?.textContent === "Save changes" && document.getElementById("trigger-name")?.value === "E2E trigger" && document.getElementById("recipe-amount-0")?.value === "2";
   document.getElementById("trigger-cancel")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   const cancelOk = !document.getElementById("update-trigger") && !editingId;
-  const trigger = newFormOk && savedOk && listedOk && typedOk && reopenedOk && cancelOk;
+  // What is read after a trigger's name adds to the lines the trigger put there. A canned answer stands in
+  // for the model.
+  plate = [];
+  const realFetch = window.fetch;
+  let asked = "";
+  window.fetch = async (input, init = {}) => {
+    asked = JSON.parse(init.body).text;
+    return new Response(JSON.stringify({ items: [
+      { id: wheyFood.id, name: wheyFood.name, amount: 1, unit: "count" },
+      { id: chiaFood.id, name: chiaFood.name, amount: 1, unit: "count" },
+    ], unmatched: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  plateLine = "1 e2e trigger and 1 whey, 1 chia";
+  await readPlateLine();
+  window.fetch = realFetch;
+  const summedOk = asked.includes("whey") && asked.includes("chia") && !asked.includes("trigger") && plate.length === 2 && plate[0].amount === "3" && plate[1].unit === "g" && plate[1].amount === "30";
+  const trigger = newFormOk && savedOk && listedOk && typedOk && reopenedOk && cancelOk && summedOk;
   state.foods = state.foods.filter((f) => f !== triggerFood);
   lookup.form = null;
   skipCapture = true;
   plate = [];
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared && recipe && trigger ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk} log ${pass}`;
+  flag.textContent = pass && marked && cleared && recipe && trigger ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk}/${summedOk} log ${pass}`;
   app.prepend(flag);
 }
 
