@@ -189,7 +189,7 @@ function currentFoods() {
 }
 
 function categories() {
-  return [...new Set(currentFoods().map((f) => f.category))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(menuFoods().map((f) => f.category))].sort((a, b) => a.localeCompare(b));
 }
 
 function foodsInCategory() {
@@ -1087,7 +1087,7 @@ function addView() {
       <label class="label" for="plate-line">Describe the plate</label>
       <input class="textin" id="plate-line" value="${esc(plateLine)}" placeholder="2 eggs, 15 g chia, coffee" autocomplete="off">
       <button class="btn secondary" type="button" id="read-plate" ${plateReading ? "disabled" : ""}>Read this line</button>
-      ${plateNote ? `<p class="hint">${esc(plateNote)}</p>` : `<p class="hint">One tap matches this line to foods already on the menu. A dish with a recipe adds its parts.</p>`}
+      ${plateNote ? `<p class="hint">${esc(plateNote)}</p>` : `<p class="hint">One tap matches this line to foods on the menu. Typing a trigger's name adds its foods.</p>`}
     </div>
     ${plateBlock()}
     <div class="field"><label class="label" for="food-query">Search</label>
@@ -1545,7 +1545,7 @@ function confirmForm(heading = "Confirm this serving", buttonId = "save-food", b
 }
 
 // The recipe part of the dish card: the menu foods the dish is made of, each with an amount in its own unit.
-function recipeEditor(form) {
+function recipeEditor(form, forTrigger = false) {
   const rows = Array.isArray(form.recipe) ? form.recipe : [];
   if (!form.showRecipe) {
     return `<button class="textbtn" type="button" id="show-recipe">Recipe${rows.length ? ` (${rows.length})` : ""}</button>`;
@@ -1567,20 +1567,29 @@ function recipeEditor(form) {
   const taken = new Set(rows.map((row) => row.foodId));
   const matches = query
     ? foods
-      .filter((food) => !taken.has(food.id) && (food.name.toLowerCase().includes(query) || food.category.toLowerCase().includes(query)))
+      .filter((food) => !taken.has(food.id) && !isTrigger(food) && (food.name.toLowerCase().includes(query) || food.category.toLowerCase().includes(query)))
       .slice(0, 6)
     : [];
   return `
-    <h2>Recipe</h2>
-    <p class="hint">The menu foods this dish is made of. Typing the dish's name on the Add screen puts them on the plate one by one.</p>
+    ${forTrigger ? "" : "<h2>Recipe</h2>"}
+    <p class="hint">${forTrigger ? "The foods this name adds to the meal, each with its amount. Type the name on the Add screen and they land one by one." : "The menu foods this dish is made of. Typing the dish's name on the Add screen puts them on the plate one by one."}</p>
     <div class="recipe-list">${list || `<p class="hint">No foods yet. Search for one below.</p>`}</div>
     <div class="field"><input class="textin" id="recipe-query" value="${esc(form.recipeQuery || "")}" placeholder="Search a food to add" autocomplete="off"></div>
     ${matches.map((food) => `<button type="button" class="result" data-recipe-add="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal</span></button>`).join("")}
-    <div class="field"><label class="label" for="recipe-note">Not on the menu</label><input class="textin" id="recipe-note" value="${esc(form.recipeNote || "")}" placeholder="Salt, spices, water"></div>
+    ${forTrigger ? "" : `<div class="field"><label class="label" for="recipe-note">Not on the menu</label><input class="textin" id="recipe-note" value="${esc(form.recipeNote || "")}" placeholder="Salt, spices, water"></div>
     <div class="recipe-actions">
       <button class="textbtn" type="button" id="recipe-fill">Fill the numbers from the recipe</button>
       <button class="textbtn" type="button" id="recipe-hide">Hide the recipe</button>
-    </div>`;
+    </div>`}`;
+}
+
+// The source line of a dish whose numbers come from its recipe.
+function recipeSource(rows, foods) {
+  return `From its recipe: ${rows.map((row) => {
+    const food = foods.find((item) => item.id === row.foodId);
+    const word = row.unit === "g" ? " g" : row.unit === "ml" ? " ml" : " ×";
+    return `${trimNum(row.amount)}${word} ${food.name}`;
+  }).join(", ")}.`;
 }
 
 // Puts what the recipe adds up to into the number boxes of the dish. The dish becomes one piece, because
@@ -1613,13 +1622,7 @@ function fillFormFromRecipe(form) {
   }
   form.micros = micros;
   form.showMicros = Boolean(form.showMicros) || any;
-  if (!form.source || form.source === "Typed from a label") {
-    form.source = `From its recipe: ${rows.map((row) => {
-      const food = foods.find((item) => item.id === row.foodId);
-      const word = row.unit === "g" ? " g" : row.unit === "ml" ? " ml" : " ×";
-      return `${trimNum(row.amount)}${word} ${food.name}`;
-    }).join(", ")}.`;
-  }
+  if (!form.source || form.source === "Typed from a label") form.source = recipeSource(rows, foods);
   // The numbers are for the whole recipe, so one piece of the dish is one recipe.
   form.serving = "1";
   form.servingUnit = "count";
@@ -1663,29 +1666,56 @@ function categoryLabel(name) {
 }
 
 function foodRow(food) {
-  return `<button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}${food.recipe?.length ? " · recipe" : ""}</span></button>`;
+  const mark = isTrigger(food) ? " · trigger" : food.recipe?.length ? " · recipe" : "";
+  return `<button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}${mark}</span></button>`;
+}
+
+// The foods picked on the Add screen. A trigger is typed there instead, so it is counted and listed apart.
+function menuFoods() {
+  return currentFoods().filter((food) => !isTrigger(food));
+}
+
+function triggerList() {
+  return currentFoods().filter((food) => isTrigger(food)).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// The triggers of this list. Tapping one opens its form.
+function triggersCard() {
+  const rows = triggerList().map((food) => `
+    <button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${food.recipe.length} ${food.recipe.length === 1 ? "food" : "foods"} · ${kcal(food.kcal)} kcal</span></button>
+  `).join("");
+  return `
+    <h2>Triggers</h2>
+    <p class="hint">Type a trigger's name on the Add screen to put its foods on the meal.</p>
+    <div class="card">${rows}</div>`;
 }
 
 function foodsView() {
   const q = (draft.foodFilter || "").toLowerCase();
-  const mine = currentFoods();
+  const mine = menuFoods();
+  const triggers = triggerList();
   if (menuCategory !== null && !mine.some((food) => food.category === menuCategory)) menuCategory = null;
+  const counted = triggers.length
+    ? `${mine.length} foods and ${triggers.length} ${triggers.length === 1 ? "trigger" : "triggers"}.`
+    : `${mine.length} foods.`;
   const note = listForPerson(person) === "nonu"
-    ? `${mine.length} foods. This list is Nonu's. Surya and Sahi do not see it.`
-    : `${mine.length} foods. Shared by Surya and Sahi. Nonu has her own list.`;
+    ? `${counted} This list is Nonu's. Surya and Sahi do not see it.`
+    : `${counted} Shared by Surya and Sahi. Nonu has her own list.`;
   const search = `<div class="field"><input class="textin" id="food-filter" placeholder="Search" value="${esc(draft.foodFilter || "")}"></div>`;
-  const editor = editingId ? editFoodCard() : "";
+  const buttons = `<div class="pair"><button class="btn" type="button" data-nav="search">New food</button><button class="btn secondary" type="button" id="add-trigger">Add trigger</button></div>`;
+  const listed = triggers.length ? triggersCard() : "";
+  const editor = openFoodCard();
   if (q && menuCategory === null) {
-    const list = mine
+    const list = [...mine, ...triggers]
       .filter((food) => food.name.toLowerCase().includes(q) || food.category.toLowerCase().includes(q))
       .sort((a, b) => a.name.localeCompare(b.name));
     const rows = list.slice(0, 40).map((food) => `
-      <button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.category)} · ${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}${food.recipe?.length ? " · recipe" : ""}</span></button>
+      <button type="button" class="dayrow" data-edit="${esc(food.id)}"><b>${esc(food.name)}</b><span>${esc(food.category)} · ${esc(food.servingLabel)} · ${kcal(food.kcal)} kcal${food.approx ? " · approximate" : ""}${isTrigger(food) ? " · trigger" : food.recipe?.length ? " · recipe" : ""}</span></button>
     `).join("");
     return `
       <h1>Menu</h1>
       <p class="sub">${esc(note)}</p>
-      <button class="btn" type="button" data-nav="search">New food</button>
+      ${buttons}
       ${search}
       <div class="card">${rows || `<p class="hint">No foods match.</p>`}${list.length > 40 ? `<p class="hint">Showing 40. Search to narrow.</p>` : ""}</div>
       ${editor}`;
@@ -1699,9 +1729,10 @@ function foodsView() {
     return `
       <h1>Menu</h1>
       <p class="sub">${esc(note)}</p>
-      <button class="btn" type="button" data-nav="search">New food</button>
+      ${buttons}
       ${search}
       <div class="cat-grid">${blocks || `<p class="hint">No foods yet. Use New food.</p>`}</div>
+      ${listed}
       ${editor}`;
   }
   const list = mine
@@ -1713,17 +1744,119 @@ function foodsView() {
     <button type="button" class="back" id="cat-back">All categories</button>
     <h1>${esc(categoryLabel(menuCategory))}</h1>
     <p class="sub">${list.length} ${list.length === 1 ? "food" : "foods"}</p>
-    <button class="btn" type="button" data-nav="search">New food</button>
+    ${buttons}
     ${search}
     <div class="card">${rows || `<p class="hint">No foods match.</p>`}</div>
+    ${listed}
     ${editor}`;
+}
+
+// A trigger is a name to type on the Add screen. Its foods go on the meal one by one, so the dish itself
+// stays out of the food lists there.
+function blankTriggerForm() {
+  return { name: "", triggerMode: "new", showRecipe: true, recipe: [], recipeQuery: "" };
+}
+
+function triggerForm(food) {
+  return {
+    name: food.name,
+    triggerMode: food.id,
+    showRecipe: true,
+    recipe: (Array.isArray(food.recipe) ? food.recipe : []).map((row) => ({ ...row })),
+    recipeQuery: "",
+  };
+}
+
+// The form open on the Menu tab: a new trigger, or the dish or trigger whose row was tapped.
+function openFoodCard() {
+  if (lookup.form?.triggerMode === "new") return triggerCard("New trigger", "save-trigger", "Save trigger");
+  return editingId ? editFoodCard() : "";
 }
 
 function editFoodCard() {
   const f = state.foods.find((food) => food.id === editingId);
   if (!f) return "";
+  if (isTrigger(f)) {
+    if (lookup.form?.triggerMode !== f.id) lookup.form = triggerForm(f);
+    return triggerCard("Edit trigger", "update-trigger", "Save changes");
+  }
   if (!lookup.form || lookup.form.foodId !== f.id) lookup.form = formFromFood(f);
   return confirmForm("Per this serving", "update-food", "Save changes");
+}
+
+function triggerCard(heading, buttonId, buttonLabel) {
+  const f = lookup.form;
+  const foods = currentFoods();
+  const rows = cleanRecipe(f.recipe, foods);
+  const totals = recipeTotals(rows, foods);
+  const sum = rows.length
+    ? `${rows.length} ${rows.length === 1 ? "food" : "foods"} · ${kcal(totals.kcal)} kcal · ${fmt(totals.protein)} g protein in all.`
+    : "Add the foods this name brings to the meal.";
+  return `
+    <div class="card" id="food-editor">
+      <div class="editor-head">
+        <div class="label">${esc(heading)}</div>
+        ${buttonId === "update-trigger" ? `<button class="textbtn danger" type="button" id="delete-food">Delete trigger</button>` : ""}
+      </div>
+      <div class="field"><label class="label" for="trigger-name">Name to type</label><input class="textin" id="trigger-name" value="${esc(f.name)}" placeholder="Egg sandwich" autocomplete="off"></div>
+      ${recipeEditor(f, true)}
+      <p class="hint">${sum}</p>
+      <button class="btn" type="button" id="${buttonId}">${esc(buttonLabel)}</button>
+      <button class="textbtn centerlink" type="button" id="trigger-cancel">Cancel</button>
+    </div>`;
+}
+
+// Saves a trigger under the name to type, with its foods and the numbers they add up to. One piece of the dish
+// is the whole set of foods.
+async function saveTrigger() {
+  const form = lookup.form;
+  if (!form) return;
+  const foods = currentFoods();
+  const name = String(document.getElementById("trigger-name")?.value ?? form.name).trim();
+  const rows = cleanRecipe(form.recipe, foods);
+  if (!name) {
+    notice = "Give the trigger a name to type.";
+    render();
+    return;
+  }
+  if (!rows.length) {
+    notice = "Add a food to the trigger first.";
+    render();
+    return;
+  }
+  const existing = form.triggerMode === "new" ? null : foods.find((food) => food.id === form.triggerMode);
+  if (foods.some((food) => food !== existing && isTrigger(food) && food.name.toLowerCase() === name.toLowerCase())) {
+    notice = `${name} is already a trigger in the list.`;
+    render();
+    return;
+  }
+  const { rows: _count, ...totals } = recipeTotals(rows, foods);
+  const food = {
+    ...(existing || {}),
+    id: existing ? existing.id : `custom-${crypto.randomUUID()}`,
+    name,
+    category: existing?.category || "Triggers",
+    unit: "count",
+    servingCount: 1,
+    servingGrams: null,
+    servingLabel: "1 count",
+    perAmount: 1,
+    ...totals,
+    source: recipeSource(rows, foods),
+    approx: existing ? existing.approx : true,
+    listId: existing?.listId || listForPerson(person),
+    recipe: rows,
+    trigger: true,
+  };
+  if (existing) state.foods = state.foods.map((item) => (item.id === food.id ? food : item));
+  else state.foods.push(food);
+  persist();
+  await cloud(() => pushFood(food));
+  editingId = "";
+  lookup.form = null;
+  skipCapture = true;
+  notice = `${name} is saved. Type its name on the Add screen.`;
+  render();
 }
 
 function goalsView() {
@@ -2080,6 +2213,9 @@ function foodFromForm(id) {
   const recipe = cleanRecipe(form.recipe, currentFoods());
   if (recipe.length) food.recipe = recipe;
   else delete food.recipe;
+  // A dish whose numbers come from its recipe is a trigger, and its record says so.
+  if (recipe.length && String(food.source).startsWith("From its recipe")) food.trigger = true;
+  else delete food.trigger;
   const note = String(form.recipeNote || "").trim().slice(0, 200);
   if (note) food.recipeNote = note;
   else delete food.recipeNote;
@@ -2111,6 +2247,7 @@ async function updateFood() {
     const merged = { ...state.foods[index], ...food, approx: state.foods[index].approx };
     if (!food.recipe) delete merged.recipe;
     if (!food.recipeNote) delete merged.recipeNote;
+    if (!food.trigger) delete merged.trigger;
     state.foods[index] = merged;
   }
   persist();
@@ -2277,7 +2414,7 @@ async function deleteFood(id) {
   lookup.form = null;
   persist();
   await cloud(() => removeFoodRemote(id));
-  notice = "Dish deleted.";
+  notice = isTrigger(food) ? "Trigger deleted." : "Dish deleted.";
   render();
 }
 
@@ -2775,6 +2912,23 @@ function onClick(e) {
     render();
     return;
   }
+  if (e.target.id === "add-trigger") {
+    editingId = "";
+    lookup.form = blankTriggerForm();
+    notice = "";
+    skipCapture = true;
+    scrollTarget = "food-editor";
+    render();
+    return;
+  }
+  if (e.target.id === "trigger-cancel") {
+    editingId = "";
+    lookup.form = null;
+    skipCapture = true;
+    render();
+    return;
+  }
+  if (e.target.id === "save-trigger" || e.target.id === "update-trigger") { saveTrigger(); return; }
   if (e.target.id === "save-food") { captureFoodForm(); beforeFoodSave(); saveNewFood(); return; }
   if (e.target.id === "update-food") { captureFoodForm(); beforeFoodSave(); updateFood(); return; }
   if (e.target.id === "cancel-edit") {
@@ -3018,6 +3172,10 @@ function onInput(e) {
     plateLine = e.target.value;
     return;
   }
+  if (e.target.id === "trigger-name") {
+    if (lookup.form) lookup.form.name = e.target.value;
+    return;
+  }
   if (e.target.id === "recipe-query") {
     if (lookup.form) lookup.form.recipeQuery = e.target.value;
     render();
@@ -3258,9 +3416,39 @@ async function runE2E() {
   lookup.form = null;
   skipCapture = true;
   plate = [];
+  // A trigger made in the Menu: a name and its foods. It is saved with the numbers they add up to, listed
+  // under Triggers, and its typed name puts the foods on the plate.
+  menuCategory = null;
+  draft.foodFilter = "";
+  view = "foods";
+  lookup.form = blankTriggerForm();
+  render();
+  const newFormOk = Boolean(document.getElementById("save-trigger")) && Boolean(document.getElementById("recipe-query")) && !document.getElementById("recipe-fill");
+  document.getElementById("trigger-name").value = "E2E trigger";
+  document.getElementById("trigger-name").dispatchEvent(new Event("input", { bubbles: true }));
+  lookup.form.recipe = [{ foodId: wheyFood.id, amount: 2, unit: "count" }, { foodId: chiaFood.id, amount: 15, unit: "g" }];
+  await saveTrigger();
+  const triggerFood = state.foods.find((f) => f.name === "E2E trigger");
+  const savedOk = Boolean(triggerFood) && isTrigger(triggerFood) && triggerFood.trigger === true && triggerFood.unit === "count" && Math.abs(triggerFood.kcal - 330) < 0.05 && triggerFood.recipe.length === 2 && String(triggerFood.source).startsWith("From its recipe");
+  const listedOk = Boolean(document.querySelector(`[data-edit="${triggerFood?.id}"]`)) && !document.getElementById("save-trigger") && !menuFoods().some((f) => f.id === triggerFood?.id);
+  plate = [];
+  const typedTrigger = expandRecipes("1 e2e trigger");
+  const typedOk = typedTrigger.rest === "" && plate.length === 2 && plate[0].amount === "2";
+  // Tapping the saved trigger opens its form, and Cancel closes it.
+  editingId = triggerFood?.id || "";
+  lookup.form = null;
+  render();
+  const reopenedOk = document.getElementById("update-trigger")?.textContent === "Save changes" && document.getElementById("trigger-name")?.value === "E2E trigger" && document.getElementById("recipe-amount-0")?.value === "2";
+  document.getElementById("trigger-cancel")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const cancelOk = !document.getElementById("update-trigger") && !editingId;
+  const trigger = newFormOk && savedOk && listedOk && typedOk && reopenedOk && cancelOk;
+  state.foods = state.foods.filter((f) => f !== triggerFood);
+  lookup.form = null;
+  skipCapture = true;
+  plate = [];
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared && recipe ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} log ${pass}`;
+  flag.textContent = pass && marked && cleared && recipe && trigger ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk} log ${pass}`;
   app.prepend(flag);
 }
 

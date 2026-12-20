@@ -332,10 +332,11 @@ export function recipeHits(text, foods) {
   return { hits, rest };
 }
 
-// A dish whose numbers come only from its recipe is a trigger: typing its name on the Add screen adds the
-// recipe's foods, and the dish itself stays out of the food lists there.
+// A dish with a recipe is a trigger when its record says so, or when its numbers come only from the recipe:
+// typing its name on the Add screen adds the recipe's foods, and the dish itself stays out of the food lists there.
 export function isTrigger(food) {
-  return Array.isArray(food?.recipe) && food.recipe.length > 0 && String(food.source || "").startsWith("From its recipe");
+  if (!(Array.isArray(food?.recipe) && food.recipe.length > 0)) return false;
+  return food.trigger === true || String(food.source || "").startsWith("From its recipe");
 }
 
 // The foods the plate model may match. A dish with a recipe is left out, because naming it adds its foods.
@@ -824,6 +825,8 @@ export function selfTest(foods) {
   check("a typed name works without the apostrophe", rNoMark.hits.length === 1 && rNoMark.hits[0].count === 2, JSON.stringify(rNoMark));
   const rModel = withoutRecipes([rWhey, rSandwich]);
   check("the model never sees a dish with a recipe", rModel.length === 1 && rModel[0].id === rWhey.id, JSON.stringify(rModel.map((food) => food.id)));
-  check("a dish is a trigger when its numbers come only from its recipe", isTrigger({ ...rSandwich, source: "From its recipe: 2 scoops whey." }) && !isTrigger({ ...rSandwich, source: "Read from a label photo." }) && !isTrigger({ ...rWhey, source: "From its recipe: x" }), String(isTrigger(rSandwich)));
+  const flagged = isTrigger({ ...rSandwich, trigger: true, source: "Read from a label photo." });
+  const unflagged = isTrigger({ ...rSandwich, trigger: true, recipe: [], source: "From its recipe: x" });
+  check("a dish is a trigger by its flag or by numbers that come only from its recipe", isTrigger({ ...rSandwich, source: "From its recipe: 2 scoops whey." }) && flagged && !isTrigger({ ...rSandwich, source: "Read from a label photo." }) && !isTrigger({ ...rWhey, source: "From its recipe: x" }) && !unflagged, `${flagged} ${unflagged} ${isTrigger(rSandwich)}`);
   return lines;
 }
