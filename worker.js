@@ -47,14 +47,15 @@ async function readPlate(request, env) {
   if (!foods.length) return json({ error: "The menu is empty." }, 400);
   if (!env.AI) return json({ error: "The plate reader is not connected." }, 500);
 
-  const catalog = foods.map((food) => `${food.id} | ${food.name} | ${food.unit}`).join("\n");
+  // The model picks a food by row number. A long id is easy to copy wrongly, and a wrong copy loses the food.
+  const catalog = foods.map((food, index) => `${index + 1} | ${food.name} | ${food.unit}`).join("\n");
   let result;
   try {
     result = await env.AI.run(MODEL, {
       messages: [
         {
           role: "system",
-          content: "Match foods to the menu. Reply with JSON only, no other words. Shape: {\"items\":[{\"id\":\"menu id\",\"amount\":1}],\"unmatched\":[\"words\"]}. Use only ids from the menu. amount is how many of that menu unit they ate. Put foods that are not on the menu in unmatched.",
+          content: "Match foods to the menu. Reply with JSON only, no other words. Shape: {\"items\":[{\"n\":1,\"name\":\"menu name\",\"amount\":1}],\"unmatched\":[\"words\"]}. n is the number of the menu row. amount is how many of that menu unit they ate. Put foods that are not on the menu in unmatched.",
         },
         { role: "user", content: `Ate: ${text}\n\nMenu:\n${catalog}` },
       ],
@@ -73,18 +74,28 @@ async function readPlate(request, env) {
     : readJson(responseText);
   const byId = new Map(foods.map((food) => [food.id, food]));
   const items = [];
+  const dropped = [];
   const seen = new Set();
   for (const row of Array.isArray(parsed?.items) ? parsed.items : []) {
-    const food = byId.get(String(row?.id || ""));
+    const pick = Number(row?.n ?? row?.id);
+    const food = Number.isInteger(pick) && pick >= 1 && pick <= foods.length
+      ? foods[pick - 1]
+      : byId.get(String(row?.n ?? row?.id ?? ""));
     const amount = Math.round(Number(row?.amount) * 10) / 10;
-    if (!food || seen.has(food.id) || !(amount > 0) || amount > 5000) continue;
+    // A row that points at no menu food goes back by its name, so the app can say it was left out.
+    if (!food) {
+      const name = String(row?.name || "").trim().slice(0, 60);
+      if (name && !dropped.includes(name)) dropped.push(name);
+      continue;
+    }
+    if (seen.has(food.id) || !(amount > 0) || amount > 5000) continue;
     seen.add(food.id);
     items.push({ id: food.id, name: food.name, amount, unit: food.unit });
   }
   const unmatched = Array.isArray(parsed?.unmatched)
     ? parsed.unmatched.map((item) => String(item).trim().slice(0, 80)).filter(Boolean).slice(0, 8)
     : [];
-  return json({ items, unmatched });
+  return json({ items, unmatched, dropped });
 }
 
 function clampNum(value, max) {

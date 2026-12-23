@@ -5,7 +5,7 @@ import {
   chartBurn, logChartDates, onGoal, meanLogged, chartSlice, nearestChartIndex, targetShare, dayWeight, microNum,
   recommendedFor, HARMFUL, targetZone, limitZone, fillLine, ringPercent, recommendedHits, sugarIdeal, satFatLines,
   activityCalories, avgHeartRate, dayUncounted, foodCounted,
-  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit, withoutRecipes, isTrigger, summedAmount,
+  cleanRecipe, recipeTotals, recipeHits, recipeRest, recipeStartAmount, recipeUnit, withoutRecipes, isTrigger, summedAmount, missedFoods,
 } from "./calc.js";
 import { searchDishes, searchSaved, searchOpenFoodFacts, searchUsda } from "./search.js";
 import {
@@ -37,6 +37,8 @@ let plate = [];
 let plateLine = "";
 let plateNote = "";
 let plateReading = false;
+// How long the plate reader gets before the line can be read again.
+let plateWaitMs = 10000;
 let labelReading = false;
 let supplementChecks = null;
 let lookup = { q: "", saved: [], found: [], status: "", form: null };
@@ -1079,7 +1081,7 @@ function addView() {
       <label class="label" for="plate-line">Describe the plate</label>
       <input class="textin" id="plate-line" value="${esc(plateLine)}" placeholder="2 eggs, 15 g chia, coffee" autocomplete="off">
       <button class="btn secondary" type="button" id="read-plate" ${plateReading ? "disabled" : ""}>Read this line</button>
-      ${plateNote ? `<p class="hint">${esc(plateNote)}</p>` : `<p class="hint">One tap matches this line to foods on the menu. Typing a trigger's name adds its foods.</p>`}
+      <p class="hint" id="plate-hint">${esc(plateNote || "One tap matches this line to foods on the menu. Typing a trigger's name adds its foods.")}</p>
     </div>
     ${plateBlock()}
     <div class="field"><label class="label" for="food-query">Search</label>
@@ -2987,10 +2989,13 @@ async function readPlateLine() {
     name: food.name,
     unit: food.unit === "ml" || food.unit === "count" ? food.unit : "g",
   }));
+  const giveUp = new AbortController();
+  const giveUpTimer = setTimeout(() => giveUp.abort(), plateWaitMs);
   try {
     const response = await fetch("/api/plate", {
       method: "POST",
       headers: { "content-type": "application/json" },
+      signal: giveUp.signal,
       body: JSON.stringify({ text: typed.rest, foods }),
     });
     const data = await response.json().catch(() => ({}));
@@ -3011,13 +3016,18 @@ async function readPlateLine() {
       added.push(item.name);
     }
     const missed = (data.unmatched || []).filter(Boolean);
+    // A food the reader left out is named, so a line never loses a food in silence.
+    const addedIds = new Set(plate.map((line) => line.foodId));
+    const leftOut = [...new Set([...(data.dropped || []).map(String), ...missedFoods(typed.rest, foods, addedIds)])];
+    const notAdded = leftOut.length ? ` Not added: ${leftOut.join(", ")}.` : "";
     const read = added.length
-      ? `Matched ${added.join(", ")}.${missed.length ? ` Not on the menu: ${missed.join(", ")}.` : ""}`
-      : "Nothing on the menu matched the rest of that line.";
+      ? `Matched ${added.join(", ")}.${missed.length ? ` Not on the menu: ${missed.join(", ")}.` : ""}${notAdded}`
+      : `Nothing on the menu matched the rest of that line.${notAdded}`;
     plateNote = [notes, read].filter(Boolean).join(" ");
   } catch {
-    plateNote = [notes, "The plate reader did not answer."].filter(Boolean).join(" ");
+    plateNote = [notes, "The plate reader did not answer. Tap Read this line again."].filter(Boolean).join(" ");
   } finally {
+    clearTimeout(giveUpTimer);
     plateReading = false;
     render();
   }
@@ -3318,9 +3328,30 @@ async function runE2E() {
   lookup.form = null;
   skipCapture = true;
   plate = [];
+  // A food the reader leaves out is named in the note, and a reader that does not answer gives up. Canned
+  // answers stand in for the reader.
+  plateLine = "1 scoop whey and 15 g chia seeds";
+  plateNote = "";
+  view = "add";
+  render();
+  window.fetch = async () => new Response(JSON.stringify({ items: [
+    { id: wheyFood.id, name: wheyFood.name, amount: 1, unit: "count" },
+  ], unmatched: [], dropped: ["Mystery dish"] }), { status: 200, headers: { "content-type": "application/json" } });
+  await readPlateLine();
+  const noteOk = plate.length === 1 && document.getElementById("plate-hint")?.textContent === "Matched ON Gold Standard 100% Whey. Not added: Mystery dish, Chia Seeds.";
+  plateWaitMs = 200;
+  window.fetch = (input, init = {}) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+  await readPlateLine();
+  window.fetch = realFetch;
+  plateWaitMs = 10000;
+  const waitOk = document.getElementById("plate-hint")?.textContent === "The plate reader did not answer. Tap Read this line again." && !document.getElementById("read-plate")?.disabled;
+  const reader = noteOk && waitOk;
+  plate = [];
+  plateLine = "";
+  plateNote = "";
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared && recipe && trigger ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk}/${summedOk} log ${pass}`;
+  flag.textContent = pass && marked && cleared && recipe && trigger && reader ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk}/${summedOk} reader ${noteOk}/${waitOk} log ${pass}`;
   app.prepend(flag);
 }
 

@@ -360,6 +360,24 @@ export function summedAmount(line, unit, amount, food) {
   return null;
 }
 
+// The menu foods whose full name is in the line and that the plate reader left out, so the note can say so.
+// A food that is typed as a trigger is left alone, and a name inside a matched food's name is covered by it.
+export function missedFoods(text, foods, matched) {
+  const list = Array.isArray(foods) ? foods : [];
+  const done = new Set(Array.isArray(matched) ? matched : []);
+  const words = typedWords(text).map((item) => item.root);
+  const hasRun = (haystack, needle) => haystack.some((_, start) => needle.every((word, at) => haystack[start + at] === word));
+  const missed = [];
+  for (const food of list) {
+    if (done.has(food.id) || (Array.isArray(food?.recipe) && food.recipe.length)) continue;
+    const name = typedWords(food.name).map((item) => item.root);
+    if (String(food.name || "").trim().length < 4 || !hasRun(words, name)) continue;
+    const covered = list.some((other) => done.has(other.id) && hasRun(typedWords(other.name).map((item) => item.root), name));
+    if (!covered) missed.push(food.name);
+  }
+  return missed;
+}
+
 // What is left of a typed line once the dish names and the joins around them are taken out.
 export function recipeRest(text) {
   let rest = String(text || "");
@@ -851,5 +869,11 @@ export function selfTest(foods) {
   const sumPlain = summedAmount({ foodId: rWhey.id, amount: "2", unit: "count" }, "count", 1, rWhey);
   check("a dish is a trigger by its flag or by numbers that come only from its recipe", isTrigger({ ...rSandwich, source: "From its recipe: 2 scoops whey." }) && flagged && !isTrigger({ ...rSandwich, source: "Read from a label photo." }) && !isTrigger({ ...rWhey, source: "From its recipe: x" }) && !unflagged, `${flagged} ${unflagged} ${isTrigger(rSandwich)}`);
   check("an amount read after a trigger adds to its line when the units can be joined", sumSame === 3 && sumToPiece === 2 && sumToGrams === 120 && sumApart === null && sumPlain === null, `${sumSame} ${sumToPiece} ${sumToGrams} ${sumApart} ${sumPlain}`);
+  const mFoods = [{ id: "pp", name: "Palak paneer" }, { id: "cb", name: "Chicken Breast cooked" }, { id: "ch", name: "Chicken" }, { id: "mp", name: "Matar paneer" }, { id: "sand", name: "Egg sandwich", recipe: rRows }];
+  const missLine = missedFoods("250 g chicken breast and 300 g palak paneer", mFoods, ["cb"]);
+  const missOnly = missedFoods("250 g chicken breast", mFoods, ["cb"]);
+  const missNone = missedFoods("250 g chicken breast", mFoods, []);
+  const missTrigger = missedFoods("1 egg sandwich and palak paneer", mFoods, []);
+  check("foods named in the line that the reader left out are found for the note", JSON.stringify(missLine) === JSON.stringify(["Palak paneer"]) && missOnly.length === 0 && JSON.stringify(missNone) === JSON.stringify(["Chicken"]) && JSON.stringify(missTrigger) === JSON.stringify(["Palak paneer"]), `${JSON.stringify(missLine)} ${JSON.stringify(missOnly)} ${JSON.stringify(missNone)} ${JSON.stringify(missTrigger)}`);
   return lines;
 }
