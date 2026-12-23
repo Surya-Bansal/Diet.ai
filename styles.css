@@ -302,6 +302,19 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 #food-editor { scroll-margin-top: 12px; }
 .recipe-list { margin-top: 8px; padding: 2px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--inset); }
 .recipe-actions { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; }
+/* The microphone button inside the right end of the plate line. Red is idle, green is listening, grey with a line is not available. */
+.voicewrap { position: relative; }
+.voicewrap .textin { padding-right: 56px; }
+.mic {
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+  width: 40px; height: 40px; padding: 0; border: 0; border-radius: 999px;
+  display: grid; place-items: center; background: transparent; color: #e5534b;
+}
+.mic svg { width: 21px; height: 21px; display: block; }
+.mic.on { color: #6fcf82; background: rgba(111, 207, 130, 0.16); }
+.mic.off { color: var(--dim); }
+.mic .slash { display: none; }
+.mic.off .slash { display: block; }
 @media (min-width: 900px) {
   body { background: #d9d4cb; }
   #app {

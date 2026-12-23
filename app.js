@@ -39,6 +39,16 @@ let plateNote = "";
 let plateReading = false;
 // How long the plate reader gets before the line can be read again.
 let plateWaitMs = 10000;
+// The microphone in the plate line. It starts only from a touch of its button (see startSpeech).
+let listening = false;
+let recognizer = null;
+let speechPause = 0;
+let speechBase = "";
+let speechFinal = "";
+let speechInterim = "";
+let speechError = "";
+const SPEECH_PAUSE_MS = 3000;
+const SPEECH_LANGUAGES = [["en-IN", "English (India)"], ["en-CA", "English (Canada)"], ["", "Phone default"]];
 let labelReading = false;
 let supplementChecks = null;
 let lookup = { q: "", saved: [], found: [], status: "", form: null };
@@ -1079,9 +1089,12 @@ function addView() {
     <div class="field"><div class="label">Meal</div><div class="segs">${MEALS.map((m) => `<button type="button" class="seg ${draft.meal === m ? "on" : ""}" data-meal="${esc(m)}">${esc(m)}</button>`).join("")}</div></div>
     <div class="field">
       <label class="label" for="plate-line">Describe the plate</label>
-      <input class="textin" id="plate-line" value="${esc(plateLine)}" placeholder="2 eggs, 15 g chia, coffee" autocomplete="off">
+      <div class="voicewrap">
+        <input class="textin" id="plate-line" value="${esc(plateLine)}" placeholder="2 eggs, 15 g chia, coffee" autocomplete="off" aria-describedby="plate-hint">
+        ${micButton()}
+      </div>
       <button class="btn secondary" type="button" id="read-plate" ${plateReading ? "disabled" : ""}>Read this line</button>
-      <p class="hint" id="plate-hint">${esc(plateNote || "One tap matches this line to foods on the menu. Typing a trigger's name adds its foods.")}</p>
+      <p class="hint" id="plate-hint">${esc(plateNote || (speechSupported() ? "Tap the microphone and say the meal, or type it. Listening stops by itself after a 3 second pause." : "One tap matches this line to foods on the menu. Typing a trigger's name adds its foods."))}</p>
     </div>
     ${plateBlock()}
     <div class="field"><label class="label" for="food-query">Search</label>
@@ -1104,6 +1117,148 @@ function addView() {
     <button class="btn" type="button" id="save-entry">${editing ? "Save changes" : "Add to today"}</button>
     <button class="centerlink textbtn" type="button" data-nav="search">Food not in the list</button>
     ${editing ? `<button class="centerlink textbtn" type="button" id="cancel-edit">Cancel</button>` : supplementBlock()}`;
+}
+
+const MIC_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/><line class="slash" x1="3" y1="3" x2="21" y2="21"/></svg>`;
+
+// The microphone in the plate line uses the speech service of the browser. Listening starts only from a touch
+// of its button, and ends at a pause, a second touch, or leaving the Add screen. Nothing starts it by itself.
+function speechSupported() {
+  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+// The language the microphone listens for. It is a setting of this phone, so everyone using the phone shares it.
+function speechLanguage() {
+  const saved = localStorage.getItem("diet-log-speech-lang") ?? "en-IN";
+  return SPEECH_LANGUAGES.some(([code]) => code === saved) ? saved : "en-IN";
+}
+
+// Red is idle and ready, green is listening, grey with a line is a browser without speech.
+function micButton() {
+  if (!speechSupported()) {
+    return `<button class="mic off" type="button" aria-label="Speech is not available in this browser" disabled>${MIC_ICON}</button>`;
+  }
+  return `<button class="mic${listening ? " on" : ""}" type="button" id="plate-mic" aria-label="${listening ? "Stop listening" : "Speak the plate"}" aria-pressed="${listening}">${MIC_ICON}</button>`;
+}
+
+// A touch of the microphone button starts the listening or stops it. This is the only place it starts.
+function toggleSpeech() {
+  if (listening) stopSpeech();
+  else startSpeech();
+}
+
+function startSpeech() {
+  const Engine = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Engine || listening) return;
+  const recognition = new Engine();
+  recognition.lang = speechLanguage();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 1;
+  recognition.onresult = (event) => {
+    for (let at = event.resultIndex; at < event.results.length; at += 1) {
+      const transcript = event.results[at][0]?.transcript || "";
+      if (event.results[at].isFinal) {
+        speechFinal = joinedWords(speechFinal, transcript);
+        speechInterim = "";
+      } else {
+        speechInterim = transcript;
+      }
+    }
+    speechShow();
+    armSpeechPause();
+  };
+  recognition.onerror = (event) => { speechError = String(event?.error || ""); };
+  recognition.onend = () => finishSpeech();
+  speechBase = (document.getElementById("plate-line")?.value ?? plateLine).replace(/\s+$/, "");
+  speechFinal = "";
+  speechInterim = "";
+  speechError = "";
+  recognizer = recognition;
+  listening = true;
+  plateNote = "Listening… tap again to stop.";
+  let began = true;
+  try {
+    recognition.start();
+  } catch {
+    began = false;
+    speechError = "start";
+  }
+  if (!began) stopSpeech(false);
+  render();
+}
+
+// The words of one result joined to the words before them, with a space where the speech service left none.
+function joinedWords(before, next) {
+  if (!before || !next) return `${before}${next}`;
+  return /\s$/.test(before) || /^\s/.test(next) ? `${before}${next}` : `${before} ${next}`;
+}
+
+// The words so far go into the line as they arrive, after the text that was there before.
+function speechShow() {
+  const heard = joinedWords(speechFinal, speechInterim).replace(/^\s+/, "");
+  plateLine = heard ? `${speechBase}${speechBase ? " " : ""}${heard}` : speechBase;
+  const input = document.getElementById("plate-line");
+  if (input && input.value !== plateLine) input.value = plateLine;
+}
+
+// Three seconds without a new word end the listening.
+function armSpeechPause() {
+  clearTimeout(speechPause);
+  speechPause = setTimeout(() => stopSpeech(), SPEECH_PAUSE_MS);
+}
+
+// Ends the listening at once and drops the recognizer. The page is drawn again unless a drawing is on its way.
+// Leaving the screen or going out of sight is a quiet stop: no words were expected to end it.
+function stopSpeech(drawAgain = true, quiet = false) {
+  const recognition = recognizer;
+  recognizer = null;
+  if (recognition) {
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+    try { recognition.abort(); } catch { /* it has already ended */ }
+  }
+  finishSpeech(drawAgain, quiet);
+}
+
+// The microphone is off. The next start needs a new touch of its button.
+function finishSpeech(drawAgain = true, quiet = false) {
+  clearTimeout(speechPause);
+  speechPause = 0;
+  if (!listening) return;
+  listening = false;
+  recognizer = null;
+  speechFinal = joinedWords(speechFinal, speechInterim);
+  speechInterim = "";
+  speechShow();
+  const clean = !speechError || speechError === "aborted";
+  plateNote = !clean ? speechMessage(speechError) : (quiet || speechFinal.trim()) ? "" : "Nothing heard. Tap the microphone and speak.";
+  if (drawAgain) render();
+}
+
+function speechMessage(error) {
+  if (error === "not-allowed" || error === "service-not-allowed") return "The microphone is off for this app. Allow it in the browser or phone settings, then tap again.";
+  if (error === "no-speech") return "Nothing heard. Tap the microphone and speak.";
+  if (error === "network") return "Speech needs a connection. Check the network and tap again.";
+  if (error === "audio-capture") return "No microphone was found.";
+  return "Speech did not work. Tap the microphone and try again.";
+}
+
+// The app out of sight takes the microphone off, the button shows it, and it stays off.
+function speechHidden(hidden) {
+  if (hidden) stopSpeech(true, true);
+}
+
+function speechSection() {
+  if (!speechSupported()) return "";
+  const current = speechLanguage();
+  return `
+    <h2>Speech</h2>
+    <div class="field"><label class="label" for="speech-lang">Microphone language</label>
+      <select class="select" id="speech-lang">${SPEECH_LANGUAGES.map(([code, label]) => `<option value="${code}" ${code === current ? "selected" : ""}>${label}</option>`).join("")}</select>
+      <p class="hint">The language the microphone button on the Add screen listens for. It is a setting of this phone.</p>
+    </div>`;
 }
 
 function portionHTML(portion) {
@@ -1880,6 +2035,7 @@ function goalsView() {
     <details><summary>Vitamin minimums (${VITAMINS.length})</summary>${nutrient(VITAMINS, "vitamins")}</details>
     <details><summary>Mineral minimums (${MINERALS.length})</summary>${nutrient(MINERALS, "minerals")}</details>
     ${supplementEditor()}
+    ${speechSection()}
     <h2>Shared database</h2>
     <div class="card">
       <p class="foods">Free hosting: put this folder on Cloudflare Pages. Free database: create a Supabase project, run <b>supabase/schema.sql</b>, then paste the project URL and anon key here. Days stay separate for Surya, Sahi, and Nonu. Surya and Sahi share one food list. Nonu has her own.</p>
@@ -1945,6 +2101,8 @@ function captureFoodForm() {
 function render() {
   if (!skipCapture) captureFoodForm();
   skipCapture = false;
+  // The microphone goes off as soon as the Add screen is left.
+  if (listening && view !== "add") stopSpeech(false, true);
   const screen = document.querySelector(".screen");
   const prevTop = screen ? screen.scrollTop : (document.scrollingElement?.scrollTop || 0);
   // The landscape chart scrolls as one stage. The micro popup keeps its header and scrolls the list.
@@ -2581,6 +2739,8 @@ function onClick(e) {
     render();
     return;
   }
+  // The target is the icon inside the button, where a real tap lands.
+  if (e.target.closest("#plate-mic")) { toggleSpeech(); return; }
   const meal = e.target.closest("[data-meal]");
   if (meal) { draft.meal = meal.dataset.meal; render(); return; }
   if (e.target.id === "unit-toggle") {
@@ -2861,6 +3021,10 @@ function onClick(e) {
 }
 
 function onChange(e) {
+  if (e.target.id === "speech-lang") {
+    localStorage.setItem("diet-log-speech-lang", e.target.value);
+    return;
+  }
   if (e.target.id === "label-photo" || e.target.id === "label-file") {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
@@ -3036,6 +3200,12 @@ async function readPlateLine() {
 function onInput(e) {
   if (e.target.id === "plate-line") {
     plateLine = e.target.value;
+    // Words typed while the microphone is on join the text the microphone writes after.
+    if (listening) {
+      speechBase = plateLine.replace(/\s+$/, "");
+      speechFinal = "";
+      speechInterim = "";
+    }
     return;
   }
   if (e.target.id === "trigger-name") {
@@ -3348,10 +3518,95 @@ async function runE2E() {
   const reader = noteOk && waitOk;
   plate = [];
   plateLine = "";
+  // The microphone button, with a scripted recognizer in place of the speech service of the browser. Every
+  // tap here starts on the icon inside the button, where a real tap lands.
+  const realSpeech = [window.SpeechRecognition, window.webkitSpeechRecognition];
+  const speech = { started: 0, aborted: 0, last: null };
+  class FakeSpeech {
+    constructor() { this.onresult = null; this.onerror = null; this.onend = null; speech.last = this; }
+    start() { speech.started += 1; }
+    abort() { speech.aborted += 1; }
+    say(words, final) {
+      // The shape of a real result: each entry of results is a list of alternatives, the first carries the words.
+      const result = [{ transcript: words }];
+      result.isFinal = final;
+      this.onresult?.({ resultIndex: 0, results: [result] });
+    }
+  }
+  window.SpeechRecognition = FakeSpeech;
+  window.webkitSpeechRecognition = FakeSpeech;
+  const micTap = () => document.querySelector("#plate-mic svg")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  plate = [];
+  plateLine = "";
+  plateNote = "";
+  view = "add";
+  render();
+  const micIdle = Boolean(document.getElementById("plate-mic")) && !document.getElementById("plate-mic").classList.contains("on") && speech.started === 0;
+  document.getElementById("plate-line").value = "15 g chia";
+  micTap();
+  const micOn = speech.started === 1 && listening && document.getElementById("plate-mic").classList.contains("on") && document.getElementById("plate-mic").getAttribute("aria-pressed") === "true" && speech.last.lang === "en-IN";
+  speech.last.say("250 grams of chicken", false);
+  const micInterim = document.getElementById("plate-line").value === "15 g chia 250 grams of chicken";
+  speech.last.say("250 grams of chicken breast", true);
+  speech.last.say("and 300 grams", false);
+  await new Promise((resolve) => setTimeout(resolve, SPEECH_PAUSE_MS + 400));
+  const micPaused = !listening && speech.aborted === 1 && plateLine === "15 g chia 250 grams of chicken breast and 300 grams" && !document.getElementById("plate-mic").classList.contains("on") && document.getElementById("plate-mic").getAttribute("aria-label") === "Speak the plate";
+  micTap();
+  speech.last.say("one more line", true);
+  micTap();
+  const micSecondTap = !listening && speech.aborted === 2 && plateLine.endsWith("one more line");
+  micTap();
+  view = "today";
+  render();
+  const micLeft = !listening && speech.aborted === 3 && !document.getElementById("plate-mic");
+  view = "add";
+  plateLine = "";
+  plateNote = "";
+  render();
+  micTap();
+  speech.last.onerror({ error: "not-allowed" });
+  speech.last.onend();
+  const micRefused = !listening && document.getElementById("plate-hint").textContent === "The microphone is off for this app. Allow it in the browser or phone settings, then tap again.";
+  micTap();
+  speech.last.onend();
+  const micNothing = document.getElementById("plate-hint").textContent === "Nothing heard. Tap the microphone and speak.";
+  micTap();
+  speech.last.say("2 eggs", true);
+  speech.last.onend();
+  const micEnded = !listening && plateLine === "2 eggs" && document.getElementById("plate-hint").textContent === "Tap the microphone and say the meal, or type it. Listening stops by itself after a 3 second pause.";
+  micTap();
+  speechHidden(true);
+  const micHidden = !listening && speech.aborted === 4;
+  // Seven taps started it seven times, and no drawing of the page ever did.
+  const micTouchOnly = speech.started === 7;
+  view = "goals";
+  render();
+  const langShown = document.getElementById("speech-lang")?.value === "en-IN";
+  document.getElementById("speech-lang").value = "en-CA";
+  document.getElementById("speech-lang").dispatchEvent(new Event("change", { bubbles: true }));
+  const langSaved = localStorage.getItem("diet-log-speech-lang") === "en-CA";
+  view = "add";
+  render();
+  micTap();
+  const langUsed = speech.last.lang === "en-CA";
+  micTap();
+  localStorage.removeItem("diet-log-speech-lang");
+  // A browser without speech shows the grey crossed-out button, and a tap on it does nothing.
+  window.SpeechRecognition = undefined;
+  window.webkitSpeechRecognition = undefined;
+  plateNote = "";
+  render();
+  const micOff = document.querySelector(".mic.off")?.disabled === true && !document.getElementById("plate-mic") && document.getElementById("plate-hint").textContent === "One tap matches this line to foods on the menu. Typing a trigger's name adds its foods.";
+  document.querySelector(".mic.off svg")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const speechOk = micIdle && micOn && micInterim && micPaused && micSecondTap && micLeft && micRefused && micNothing && micEnded && micHidden && micTouchOnly && langShown && langSaved && langUsed && micOff && speech.started === 8;
+  window.SpeechRecognition = realSpeech[0];
+  window.webkitSpeechRecognition = realSpeech[1];
+  plate = [];
+  plateLine = "";
   plateNote = "";
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared && recipe && trigger && reader ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk}/${summedOk} reader ${noteOk}/${waitOk} log ${pass}`;
+  flag.textContent = pass && marked && cleared && recipe && trigger && reader && speechOk ? "E2E PASS" : `E2E FAIL ${text.slice(0, 300)} box ${marked}/${cleared} recipe ${sumOk}/${linesOk}/${shortOk}/${catalogOk}/${rows0}/${rows1}/${rows2}/${filled} trigger ${newFormOk}/${savedOk}/${listedOk}/${typedOk}/${reopenedOk}/${cancelOk}/${summedOk} reader ${noteOk}/${waitOk} speech ${micIdle}/${micOn}/${micInterim}/${micPaused}/${micSecondTap}/${micLeft}/${micRefused}/${micNothing}/${micEnded}/${micHidden}/${micTouchOnly}/${langShown}/${langSaved}/${langUsed}/${micOff} log ${pass}`;
   app.prepend(flag);
 }
 
@@ -3386,6 +3641,9 @@ if (params.has("selftest")) {
   app.addEventListener("pointermove", onSlicePointer);
   app.addEventListener("pointerup", onSlicePointer);
   app.addEventListener("pointercancel", onSlicePointer);
+  // The app out of sight takes the microphone off, and nothing starts it again by itself.
+  document.addEventListener("visibilitychange", () => speechHidden(document.hidden));
+  window.addEventListener("pagehide", () => speechHidden(true));
   window.addEventListener("resize", () => {
     const pop = document.getElementById("chart-pop");
     if (!pop) return;
