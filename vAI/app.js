@@ -35,6 +35,8 @@ let person = localStorage.getItem("diet-log-person") || "surya";
 let demoOn = false;
 let demoState = null;
 let realState = null;
+// The date the phone showed before the demo came into view. It comes back on leaving.
+let realDate = null;
 // Counts the times the demo came into view, so a pull that started before it knows its result is old.
 let demoEpoch = 0;
 let date = todayISO();
@@ -181,10 +183,10 @@ function flushPending() {
   flushDayPush();
 }
 
-// Demo is selected when the name is Demo, and only then. Entering it saves what the phone had pending and
-// parks its state; leaving puts that state back and drops the demo, so coming back to it starts clean. The demo
-// state itself is never saved and never sent, because persist, flushLocal and cloud all stand still while it
-// is selected.
+// Demo is selected when the name is Demo, and only then. Entering it saves what the phone had pending, parks
+// its state and shows the demo's last day, where its food is. Leaving puts the phone's state and date back and
+// drops the demo, so coming back to it starts clean. The demo state itself is never saved and never sent,
+// because persist, flushLocal and cloud all stand still while it is selected.
 function syncDemo() {
   const want = person === "demo" && Boolean(state);
   if (want === demoOn) return;
@@ -192,10 +194,13 @@ function syncDemo() {
     if (saveTimer) flushLocal();
     flushDayPush();
     realState = state;
+    realDate = date;
     state = buildDemo(foodsSeed, todayISO());
     demoState = state;
     demoOn = true;
     demoEpoch += 1;
+    const newest = state.days[state.days.length - 1];
+    if (newest?.date) date = newest.date;
     ready = true;
     return;
   }
@@ -203,6 +208,8 @@ function syncDemo() {
   realState = null;
   demoState = null;
   demoOn = false;
+  date = realDate || todayISO();
+  realDate = null;
 }
 
 // What belongs to the screen of one name and its menu, dropped when the name changes.
@@ -3424,6 +3431,7 @@ async function refreshRemote() {
 async function boot() {
   demoOn = false;
   realState = null;
+  realDate = null;
   await applyBundledConfig();
   state = loadLocal(foodsSeed);
   if (preview) {
@@ -3582,18 +3590,23 @@ async function runE2E() {
   const realEntries = state.entries.length;
   const realGoals = JSON.stringify(state.goals);
   const realVersion = stateVersion;
+  const today = todayISO();
   person = "demo";
-  date = todayISO();
   view = "today";
   render();
+  const lastDay = state.days[state.days.length - 1]?.date || "";
   const demoTrigger = state.foods.find((f) => f.name === "Egg sandwich");
   const demoCount = state.entries.length;
+  // The demo opens on its last day, where its food is; today on the demo is empty.
   const demoOpen = demoOn && state === demoState && state !== realState && document.getElementById("person")?.value === "demo"
     && [...document.getElementById("person").options].pop()?.textContent === "Demo"
     && document.querySelector(".banner.demo #demo-reset")?.textContent === "Reset"
     && state.days.length === 90 && state.entries.every((entry) => entry.person === "demo")
-    && !state.entries.some((entry) => entry.date === date) && Boolean(demoTrigger) && isTrigger(demoTrigger)
+    && date === lastDay && lastDay < today && document.getElementById("date")?.value === lastDay && dayEntries().length > 0
+    && !state.entries.some((entry) => entry.date === today) && Boolean(demoTrigger) && isTrigger(demoTrigger)
     && goals().kcal === demoGoals().kcal && document.body.innerText.includes("2,050");
+  date = today;
+  render();
   draft = { meal: "Lunch", category: chicken.category, foodId: chicken.id, amount: "180", unit: "g" };
   view = "add";
   render();
@@ -3619,7 +3632,7 @@ async function runE2E() {
   person = "surya";
   clearPersonScreen();
   render();
-  const demoLeft = !demoOn && realState === null && state.foods.length === realFoods && state.entries.length === realEntries && JSON.stringify(state.goals) === realGoals && !state.foods.some((f) => f.id === demoTrigger?.id);
+  const demoLeft = !demoOn && realState === null && realDate === null && date === today && state.foods.length === realFoods && state.entries.length === realEntries && JSON.stringify(state.goals) === realGoals && !state.foods.some((f) => f.id === demoTrigger?.id);
   const demoStored = localStorage.getItem("diet-log-vai-v1") === storedBefore && localStorage.getItem("diet-log-person") !== "demo" && stateVersion > realVersion;
   const demoOk = demoOpen && demoAdded && demoThink && demoGoal && demoTyped && exportBlocked && demoReset && demoLeft && demoStored;
   const flag = document.createElement("pre");
