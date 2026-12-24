@@ -291,6 +291,9 @@ body.chart-open { overflow: hidden; }
   margin-top: 12px; background: #2a2418; color: var(--wheat); border-radius: 12px;
   padding: 10px 12px; font-size: 13px; line-height: 1.4;
 }
+/* The demo banner, under the title of every screen while the demo profile is selected. Reset sits at the end
+   of the sentence and keeps a 40 px tall place to tap without making the line taller. */
+.banner.demo .textbtn { color: var(--wheat); text-decoration: underline; white-space: nowrap; padding: 11px 8px; margin: -11px -8px -11px 0; }
 .result { width: 100%; text-align: left; background: var(--inset); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
 .result b { display: block; }
 .result span { color: var(--dim); font-size: 12px; }

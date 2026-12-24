@@ -2,6 +2,8 @@ export const PEOPLE = [
   { id: "surya", name: "Surya" },
   { id: "sahi", name: "Sahi" },
   { id: "nonu", name: "Nonu" },
+  // The demo profile comes last everywhere. Its data lives in demo.js and never in the goals of the real people.
+  { id: "demo", name: "Demo" },
 ];
 
 export function listForPerson(personId) {
