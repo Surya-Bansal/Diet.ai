@@ -13,6 +13,7 @@ import {
 } from "./store.js";
 import foodsSeed from "./data/foods.json" with { type: "json" };
 import dishesData from "./data/dishes.json" with { type: "json" };
+import { buildDemo, demoGoals, demoSelfTest } from "./demo.js";
 
 const app = document.getElementById("app");
 const params = new URLSearchParams(location.search);
@@ -28,6 +29,13 @@ let searchReturn = "add";
 let scrollTarget = "";
 let skipCapture = false;
 let person = localStorage.getItem("diet-log-person") || "surya";
+// The demo profile has its own state, built afresh at each open. While it is selected the phone's state waits in
+// realState, and nothing is saved or sent (see syncDemo).
+let demoOn = false;
+let demoState = null;
+let realState = null;
+// Counts the times the demo came into view, so a pull that started before it knows its result is old.
+let demoEpoch = 0;
 let date = todayISO();
 let notice = "";
 let draft = { meal: "Lunch", category: "", foodId: "", amount: "", unit: "", foodQuery: "" };
@@ -67,7 +75,7 @@ function personName() {
 }
 
 function goals() {
-  const base = defaultGoals()[person];
+  const base = defaultGoals()[person] || demoGoals();
   const saved = state.goals?.[person];
   if (!saved) return base;
   return {
@@ -109,7 +117,7 @@ let lastPull = 0;
 
 function persist() {
   stateVersion += 1;
-  if (preview) return;
+  if (preview || demoOn) return;
   if (mode !== "shared") {
     flushLocal();
     return;
@@ -121,7 +129,7 @@ function persist() {
 function flushLocal() {
   clearTimeout(saveTimer);
   saveTimer = 0;
-  if (preview || !state) return;
+  if (preview || demoOn || !state) return;
   saveLocal(state);
 }
 
@@ -161,8 +169,74 @@ function flushPending() {
   flushDayPush();
 }
 
+// Demo is selected when the name is Demo, and only then. Entering it saves what the phone had pending and
+// parks its state; leaving puts that state back and drops the demo, so coming back to it starts clean. The demo
+// state itself is never saved and never sent, because persist, flushLocal and cloud all stand still while it
+// is selected.
+function syncDemo() {
+  const want = person === "demo" && Boolean(state);
+  if (want === demoOn) return;
+  if (want) {
+    if (saveTimer) flushLocal();
+    flushDayPush();
+    realState = state;
+    state = buildDemo(foodsSeed, todayISO());
+    demoState = state;
+    demoOn = true;
+    demoEpoch += 1;
+    ready = true;
+    return;
+  }
+  state = realState;
+  realState = null;
+  demoState = null;
+  demoOn = false;
+}
+
+// What belongs to the screen of one name and its menu, dropped when the name changes.
+function clearPersonScreen() {
+  if (draft.foodId && !currentFoods().some((f) => f.id === draft.foodId)) {
+    draft.category = "";
+    draft.foodId = "";
+    draft.unit = "";
+  }
+  if (editingId && !currentFoods().some((f) => f.id === editingId)) {
+    editingId = "";
+    lookup.form = null;
+    skipCapture = true;
+  }
+  logFrom = "";
+  logTo = "";
+  logRangeCustom = false;
+  chartOpen = false;
+  sliceDrag = "";
+  chartLo = 0;
+  chartHi = -1;
+  plate = [];
+  editingMeal = "";
+  supplementChecks = null;
+  draft.foodQuery = "";
+}
+
+// Builds the demo days again, which drops whatever was changed on the demo profile.
+function resetDemo() {
+  demoState = buildDemo(foodsSeed, todayISO());
+  if (demoOn) state = demoState;
+  editingId = "";
+  lookup.form = null;
+  skipCapture = true;
+  notice = "Demo profile reset.";
+  clearPersonScreen();
+  render();
+}
+
+function demoBanner() {
+  if (!demoOn || !ready) return "";
+  return `<div class="banner demo">Demo profile. Changes are discarded when you switch names.<button type="button" class="textbtn" id="demo-reset">Reset</button></div>`;
+}
+
 async function cloud(fn) {
-  if (mode !== "shared" || preview) return;
+  if (mode !== "shared" || preview || demoOn) return;
   try {
     await fn();
     syncError = "";
@@ -305,7 +379,7 @@ function nav(active) {
 }
 
 function banner() {
-  if (!ready) return "";
+  if (!ready || demoOn) return "";
   if (syncError) return `<div class="banner">Shared database error: ${esc(syncError)}. This phone is using its own copy.</div>`;
   if (mode === "local") return `<div class="banner">On this phone only. Open Goals, then Shared database, to connect Surya, Sahi, and Nonu.</div>`;
   return "";
@@ -1515,6 +1589,7 @@ function captureFoodForm() {
 }
 
 function render() {
+  syncDemo();
   if (!skipCapture) captureFoodForm();
   skipCapture = false;
   const screen = document.querySelector(".screen");
@@ -1530,6 +1605,15 @@ function render() {
   const pop = chartOpen && view === "log" ? landscapePop() : "";
   document.body.classList.toggle("chart-open", Boolean(pop));
   app.innerHTML = `<div class="screen">${body}${notice ? `<p class="warn">${esc(notice)}</p>` : ""}</div>${pop}${nav(active)}`;
+  // The demo banner sits under the title of every screen, so the profile in view is always named.
+  const demoBar = demoBanner();
+  if (demoBar) {
+    const screen = app.querySelector(".screen");
+    const title = screen.querySelector(":scope > .top") || screen.querySelector(":scope > h1");
+    const head = title?.classList.contains("top") ? title : (title?.nextElementSibling?.classList.contains("sub") ? title.nextElementSibling : title);
+    if (head) head.insertAdjacentHTML("afterend", demoBar);
+    else screen.insertAdjacentHTML("afterbegin", demoBar);
+  }
   const next = document.querySelector(".screen");
   const targetId = scrollTarget;
   scrollTarget = "";
@@ -2014,7 +2098,7 @@ function downloadLog(from, to) {
     if (day.person === person) dayByDate.set(day.date, day);
   }
   const rows = [...new Set([...byDate.keys(), ...dayByDate.keys()])].sort().filter((when) => (!from || when >= from) && (!to || when <= to));
-  const g = state.goals[person] || defaultGoals()[person];
+  const g = state.goals[person] || defaultGoals()[person] || demoGoals();
   for (const when of rows) {
     const entries = byDate.get(when) || [];
     const totals = sumEntries(entries);
@@ -2084,6 +2168,10 @@ function onClick(e) {
     chartLo = 0;
     chartHi = -1;
     render();
+    return;
+  }
+  if (e.target.closest("#demo-reset")) {
+    resetDemo();
     return;
   }
   if (e.target.closest("#chart-close")) {
@@ -2330,9 +2418,16 @@ function onClick(e) {
     return;
   }
   if (e.target.id === "export") {
+    if (demoOn) {
+      notice = "The demo profile keeps no backup. Choose your own name to download one.";
+      render();
+      return;
+    }
     download("diet-log-backup.json", JSON.stringify({ foods: state.foods, entries: state.entries, days: state.days, goals: state.goals }, null, 2), "application/json");
   }
   if (e.target.id === "save-config") {
+    // A phone that connects a database goes to its own profiles.
+    if (demoOn) person = PEOPLE[0].id;
     saveConfig({
       supabaseUrl: document.getElementById("sb-url").value,
       supabaseKey: document.getElementById("sb-key").value,
@@ -2346,29 +2441,14 @@ function onClick(e) {
 function onChange(e) {
   if (e.target.id === "person") {
     person = e.target.value;
-    localStorage.setItem("diet-log-person", person);
-    if (draft.foodId && !currentFoods().some((f) => f.id === draft.foodId)) {
-      draft.category = "";
-      draft.foodId = "";
-      draft.unit = "";
-    }
-    if (editingId && !currentFoods().some((f) => f.id === editingId)) {
-      editingId = "";
-      lookup.form = null;
-      skipCapture = true;
-    }
-    logFrom = "";
-    logTo = "";
-    logRangeCustom = false;
-    chartOpen = false;
-    sliceDrag = "";
-    chartLo = 0;
-    chartHi = -1;
-    plate = [];
-    editingMeal = "";
-    supplementChecks = null;
-    draft.foodQuery = "";
+    // Demo is never saved as the phone's name, so a reload goes back to the last real name.
+    if (person !== "demo") localStorage.setItem("diet-log-person", person);
+    const leftDemo = demoOn && person !== "demo";
+    syncDemo();
+    clearPersonScreen();
     render();
+    // The phone's own days may have moved on while the demo was in view.
+    if (leftDemo) refreshRemote();
     return;
   }
   if (e.target.id === "date") { date = e.target.value || todayISO(); supplementChecks = null; render(); return; }
@@ -2424,6 +2504,12 @@ function onChange(e) {
   if (e.target.dataset.min) { saveMinimum(e.target.dataset.bag, e.target.dataset.min, e.target.value); return; }
   if (e.target.id === "import" && e.target.files?.[0]) {
     const file = e.target.files[0];
+    if (demoOn) {
+      e.target.value = "";
+      notice = "The demo profile takes no backup. Choose your own name to restore one.";
+      render();
+      return;
+    }
     file.text().then(async (text) => {
       const data = JSON.parse(text);
       if (data.foods) state.foods = data.foods.map(normalizeFood);
@@ -2539,17 +2625,29 @@ async function sendUnsentMarks() {
 }
 
 async function refreshRemote() {
-  if (pulling || preview) return;
+  if (pulling || preview || demoOn) return;
   pulling = true;
   const version = stateVersion;
+  const epoch = demoEpoch;
   let stale = false;
+  let again = false;
+  // A pull that was on its way when the demo came into view is dropped, and runs again once the phone's own
+  // profile is back. Its result belongs to a moment before the demo, and the demo state is never replaced.
+  const demoCame = () => {
+    if (epoch === demoEpoch) return false;
+    stale = true;
+    again = true;
+    return true;
+  };
   try {
     const remote = await pullRemote(foodsSeed);
+    if (demoCame()) return;
     // Marks that waited for the uncounted column go up before this pull replaces the days on the device.
     if (remote.state && remote.hasUncounted && unsentDays.length) {
       await sendUnsentMarks();
-      const again = await pullRemote(foodsSeed);
-      if (again.state) remote.state = again.state;
+      const pulled = await pullRemote(foodsSeed);
+      if (pulled.state) remote.state = pulled.state;
+      if (demoCame()) return;
     }
     if (version !== stateVersion) {
       stale = true;
@@ -2568,14 +2666,16 @@ async function refreshRemote() {
       flushLocal();
     } else if (mode !== "shared") {
       mode = "local";
-      syncError = remote.error || "";
+      // A phone that holds no keys is simply on its own; the plain banner says how to connect.
+      const keys = loadConfig();
+      syncError = keys.supabaseUrl && keys.supabaseKey ? remote.error || "" : "";
       await repairEntryUnits();
       await repairStepOnlyBurn();
     } else {
       syncError = remote.error || "";
     }
   } catch (err) {
-    if (version !== stateVersion) {
+    if (demoCame() || version !== stateVersion) {
       stale = true;
       return;
     }
@@ -2585,10 +2685,13 @@ async function refreshRemote() {
     pulling = false;
     ready = true;
     if (!stale) render();
+    if (again && !demoOn) refreshRemote();
   }
 }
 
 async function boot() {
+  demoOn = false;
+  realState = null;
   await applyBundledConfig();
   state = loadLocal(foodsSeed);
   if (preview) {
@@ -2597,6 +2700,10 @@ async function boot() {
     applyPreview();
   }
   if (!PEOPLE.some((p) => p.id === person)) person = "surya";
+  // A phone that saved no name and holds no database keys opens on the demo profile.
+  const saved = localStorage.getItem("diet-log-person");
+  const keys = loadConfig();
+  if (!preview && !params.has("e2e") && person !== "demo" && !saved && !(keys.supabaseUrl && keys.supabaseKey)) person = "demo";
   if (preview || params.has("e2e")) {
     await repairEntryUnits();
     await repairStepOnlyBurn();
@@ -2651,14 +2758,58 @@ async function runE2E() {
   const marked = document.querySelector("#uncounted-tile")?.classList.contains("done") && Boolean(document.getElementById("uncounted-note"));
   document.querySelector("#uncounted-tile span")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   const cleared = !document.querySelector("#uncounted-tile")?.classList.contains("done") && !document.getElementById("uncounted-note");
+  // The demo profile: ninety days of its own and nothing today. A meal added on it stays in memory, the phone's
+  // storage keeps what it had, Reset drops the change, the backup button stands still, and leaving it puts the
+  // phone's own log back untouched.
+  flushLocal();
+  const storedBefore = localStorage.getItem("diet-log-basic-v1");
+  const realFoods = state.foods.length;
+  const realEntries = state.entries.length;
+  const realGoals = JSON.stringify(state.goals);
+  const realVersion = stateVersion;
+  person = "demo";
+  date = todayISO();
+  view = "today";
+  render();
+  const demoTrigger = state.foods.find((f) => f.name === "Egg sandwich");
+  const demoCount = state.entries.length;
+  const demoOpen = demoOn && state === demoState && state !== realState && document.getElementById("person")?.value === "demo"
+    && [...document.getElementById("person").options].pop()?.textContent === "Demo"
+    && document.querySelector(".banner.demo #demo-reset")?.textContent === "Reset"
+    && state.days.length === 90 && state.entries.every((entry) => entry.person === "demo")
+    && !state.entries.some((entry) => entry.date === date) && Boolean(demoTrigger) && demoTrigger.trigger === true && demoTrigger.recipe.length === 3
+    && currentFoods().some((f) => f.id === demoTrigger.id)
+    && goals().kcal === demoGoals().kcal && document.body.innerText.includes("2,050");
+  draft = { meal: "Lunch", category: chicken.category, foodId: chicken.id, amount: "180", unit: "g" };
+  view = "add";
+  render();
+  await addEntry();
+  const demoAdded = state.entries.some((entry) => entry.person === "demo" && entry.date === date && entry.foodId === chicken.id)
+    && realState.entries.length === realEntries && state.entries.length === demoCount + 1;
+  saveGoalField("kcal", "2100");
+  const demoGoal = goals().kcal === 2100 && JSON.stringify(realState.goals) === realGoals;
+  view = "goals";
+  render();
+  document.getElementById("export")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const exportBlocked = document.querySelector(".warn")?.textContent === "The demo profile keeps no backup. Choose your own name to download one.";
+  view = "today";
+  render();
+  document.getElementById("demo-reset")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const demoReset = state === demoState && state.entries.length === demoCount && !state.entries.some((entry) => entry.date === date) && goals().kcal === 2050;
+  person = "surya";
+  clearPersonScreen();
+  render();
+  const demoLeft = !demoOn && realState === null && state.foods.length === realFoods && state.entries.length === realEntries && JSON.stringify(state.goals) === realGoals && !state.foods.some((f) => f.id === demoTrigger?.id);
+  const demoStored = localStorage.getItem("diet-log-basic-v1") === storedBefore && localStorage.getItem("diet-log-person") !== "demo" && stateVersion > realVersion;
+  const demoOk = demoOpen && demoAdded && demoGoal && exportBlocked && demoReset && demoLeft && demoStored;
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared ? "E2E PASS" : `E2E FAIL ${text.slice(0, 500)} box ${marked}/${cleared}`;
+  flag.textContent = pass && marked && cleared && demoOk ? "E2E PASS" : `E2E FAIL ${text.slice(0, 500)} box ${marked}/${cleared} demo ${demoOpen}/${demoAdded}/${demoGoal}/${exportBlocked}/${demoReset}/${demoLeft}/${demoStored}`;
   app.prepend(flag);
 }
 
 if (params.has("selftest")) {
-  const lines = selfTest(foodsSeed);
+  const lines = [...selfTest(foodsSeed), ...demoSelfTest(foodsSeed)];
   const synthetic = [];
   for (let i = 0; i < 125; i++) {
     const cursor = new Date(2026, 6, 25 + i);
