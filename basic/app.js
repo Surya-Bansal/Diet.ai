@@ -289,6 +289,14 @@ function foodReferenceLabel(food) {
   return `${trimNum(amount)} g`;
 }
 
+// The amount a food starts with on the Add screen: its serving size, the amount its numbers are written for.
+// It is read from the menu item each time a food is chosen, so a serving changed on the Menu shows here.
+function servingAmount(food, unit) {
+  if (!food) return "";
+  const size = referenceAmount(food, unit || food.unit);
+  return size > 0 ? trimNum(size) : "";
+}
+
 function supplementTargets() {
   return (goals().supplements || [])
     .map((item) => ({ foodId: item.foodId, count: Math.max(0, Math.round(Number(item.count) || 0)) }))
@@ -1768,6 +1776,7 @@ async function saveNewFood() {
   draft.category = food.category;
   draft.foodId = food.id;
   draft.unit = food.unit;
+  draft.amount = servingAmount(food);
   view = searchReturn === "foods" ? "foods" : "add";
   editingId = "";
   lookup.form = null;
@@ -2215,7 +2224,12 @@ function onClick(e) {
   const meal = e.target.closest("[data-meal]");
   if (meal) { draft.meal = meal.dataset.meal; render(); return; }
   if (e.target.id === "unit-toggle") {
-    draft.unit = selectedUnit() === "count" ? "g" : "count";
+    // The amount follows the unit: one piece weighs the food's gram weight.
+    const grams = Number(selectedFood()?.servingGrams) || 0;
+    const amount = Number(draft.amount);
+    const toGrams = selectedUnit() === "count";
+    draft.unit = toGrams ? "g" : "count";
+    if (grams > 0 && amount > 0) draft.amount = String(Math.round((toGrams ? amount * grams : amount / grams) * 100) / 100);
     render();
     return;
   }
@@ -2240,6 +2254,7 @@ function onClick(e) {
     draft.category = picked.category;
     draft.foodId = picked.id;
     draft.unit = picked.unit;
+    draft.amount = servingAmount(picked);
     draft.foodQuery = "";
     render();
     return;
@@ -2319,6 +2334,7 @@ function onClick(e) {
       draft.category = item.food.category;
       draft.foodId = item.food.id;
       draft.unit = item.food.unit;
+      draft.amount = servingAmount(item.food);
       view = "add";
       render();
       return;
@@ -2498,12 +2514,14 @@ function onChange(e) {
     draft.category = e.target.value;
     draft.foodId = "";
     draft.unit = "";
+    draft.amount = "";
     render();
     return;
   }
   if (e.target.id === "food") {
     draft.foodId = e.target.value;
     draft.unit = allowedUnit(selectedFood(), "");
+    draft.amount = servingAmount(selectedFood());
     render();
     return;
   }
@@ -2815,9 +2833,64 @@ async function runE2E() {
   const demoLeft = !demoOn && realState === null && realDate === null && date === today && state.foods.length === realFoods && state.entries.length === realEntries && JSON.stringify(state.goals) === realGoals && !state.foods.some((f) => f.id === demoTrigger?.id);
   const demoStored = localStorage.getItem("diet-log-basic-v1") === storedBefore && localStorage.getItem("diet-log-person") !== "demo" && stateVersion > realVersion;
   const demoOk = demoOpen && demoAdded && demoGoal && exportBlocked && demoReset && demoLeft && demoStored;
+  // A food chosen on the Add screen starts at its serving size, which is read from the menu item.
+  person = "surya";
+  view = "add";
+  draft = { meal: "Lunch", category: "", foodId: "", amount: "", unit: "", foodQuery: "" };
+  editingMeal = "";
+  plate = [];
+  render();
+  document.getElementById("food-query").value = chicken.name;
+  document.getElementById("food-query").dispatchEvent(new Event("input", { bubbles: true }));
+  document.querySelector("[data-food] b")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const servingPick = draft.amount === "100" && draft.unit === "g" && document.getElementById("amount")?.value === "100" && document.getElementById("portion")?.textContent.includes("200");
+  await addEntry();
+  const loggedServing = state.entries.filter((entry) => entry.date === today && entry.foodId === chicken.id).pop();
+  const servingAdded = loggedServing?.amount === 100 && loggedServing?.kcal === 200;
+  // A typed number gives way to the next food's serving, through the Food box too.
+  view = "add";
+  render();
+  document.getElementById("amount").value = "150";
+  document.getElementById("amount").dispatchEvent(new Event("input", { bubbles: true }));
+  const categoryBox = document.getElementById("category");
+  categoryBox.value = chicken.category;
+  categoryBox.dispatchEvent(new Event("change", { bubbles: true }));
+  const servingCleared = draft.amount === "" && draft.foodId === "";
+  const eggs = state.foods.find((f) => f.name.includes("whole egg"));
+  const foodBox = document.getElementById("food");
+  foodBox.value = eggs.id;
+  foodBox.dispatchEvent(new Event("change", { bubbles: true }));
+  const servingBox = draft.amount === "105" && document.getElementById("amount")?.value === "105";
+  lookup.saved = [eggs];
+  lookup.found = [];
+  view = "search";
+  render();
+  document.querySelector("[data-pick] b")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const servingSaved = view === "add" && draft.foodId === eggs.id && draft.amount === "105";
+  lookup.saved = [];
+  // The unit switch carries the amount across: one scoop of whey weighs 31 g.
+  document.getElementById("food-query").value = "whey";
+  document.getElementById("food-query").dispatchEvent(new Event("input", { bubbles: true }));
+  document.querySelector("[data-food] b")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const wheyPick = draft.amount === "1" && selectedUnit() === "count";
+  document.getElementById("unit-toggle")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const toGrams = draft.unit === "g" && draft.amount === "31";
+  document.getElementById("amount").value = "62";
+  document.getElementById("amount").dispatchEvent(new Event("input", { bubbles: true }));
+  document.getElementById("unit-toggle")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const toCount = draft.unit === "count" && draft.amount === "2";
+  // A serving changed on the Menu shows at the next pick.
+  const foodsBefore = state.foods;
+  state.foods = state.foods.map((f) => (f.id === chicken.id ? { ...f, perAmount: 150, servingGrams: 150 } : f));
+  document.getElementById("food-query").value = chicken.name;
+  document.getElementById("food-query").dispatchEvent(new Event("input", { bubbles: true }));
+  document.querySelector("[data-food] b")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  const servingChanged = draft.amount === "150";
+  state.foods = foodsBefore;
+  const amountOk = servingPick && servingAdded && servingCleared && servingBox && servingSaved && wheyPick && toGrams && toCount && servingChanged;
   const flag = document.createElement("pre");
   flag.id = "e2e";
-  flag.textContent = pass && marked && cleared && demoOk ? "E2E PASS" : `E2E FAIL ${text.slice(0, 500)} box ${marked}/${cleared} demo ${demoOpen}/${demoAdded}/${demoGoal}/${exportBlocked}/${demoReset}/${demoLeft}/${demoStored}`;
+  flag.textContent = pass && marked && cleared && demoOk && amountOk ? "E2E PASS" : `E2E FAIL ${text.slice(0, 500)} box ${marked}/${cleared} demo ${demoOpen}/${demoAdded}/${demoGoal}/${exportBlocked}/${demoReset}/${demoLeft}/${demoStored} amount ${servingPick}/${servingAdded}/${servingCleared}/${servingBox}/${servingSaved}/${wheyPick}/${toGrams}/${toCount}/${servingChanged}`;
   app.prepend(flag);
 }
 
